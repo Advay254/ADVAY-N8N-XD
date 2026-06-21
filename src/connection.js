@@ -48,8 +48,9 @@ async function connectToWhatsApp() {
   const sock = makeWASocket({
     version,
     logger:                   silentLogger,
-    // Print QR to terminal only when no SESSION_ID is configured
-    printQRInTerminal:        !setting.SESSION_ID,
+    // printQRInTerminal is always false — pairing is done via
+    // GET /pair/code?phone=YOUR_NUMBER, not by scanning a QR.
+    printQRInTerminal:        false,
     browser:                  ['ADVIX-MD', 'Chrome', '20.0.04'],
     auth: {
       creds: authState.creds,
@@ -81,11 +82,12 @@ async function connectToWhatsApp() {
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect, qr } = update;
 
-    // QR code available — waiting for user to scan
+    // WhatsApp is waiting for auth — pairing code was requested or QR generated.
+    // Since we use number pairing, this just means the socket is ready.
     if (qr) {
       state.qr     = qr;
       state.status = 'qr';
-      console.log(chalk.yellow('📱 QR ready — scan with WhatsApp to connect.'));
+      console.log(chalk.yellow('📱 Pairing mode — call GET /pair/code?phone=YOUR_NUMBER to link.'));
     }
 
     if (connection === 'open') {
