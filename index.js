@@ -29,7 +29,8 @@ async function seedSession() {
   }
 
   if (!setting.SESSION_ID) {
-    console.log(chalk.yellow('⚠️  No SESSION_ID set. QR code will be printed to terminal.'));
+    console.log(chalk.yellow('⚠️  No SESSION_ID set — running in pairing mode.'));
+    console.log(chalk.cyan(`   → Call GET ${setting.BASE_URL}/pair/code?phone=YOUR_NUMBER to pair.`));
     return;
   }
 
@@ -70,6 +71,10 @@ function buildApp() {
 
   // ── Protected routes (require X-API-Key header) ──────────────────
   const { authMiddleware } = require('./src/middleware');
+
+  // /pair  — number-based pairing + session export (no WA connection required)
+  app.use('/pair',     authMiddleware, require('./src/routes/pair'));
+
   app.use('/send',     authMiddleware, require('./src/routes/send'));
   app.use('/chats',    authMiddleware, require('./src/routes/chats'));
   app.use('/contacts', authMiddleware, require('./src/routes/contacts'));
