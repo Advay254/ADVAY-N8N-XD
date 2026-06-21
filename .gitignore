@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Environment — never commit real credentials
+.env
+
+# WhatsApp session files — regenerated from SESSION_ID on startup
+session/
+!session/.gitkeep
+
+# Downloaded media cache
+data/media/
+!data/media/.gitkeep
+
+# Store (auto-generated at runtime)
+data/store.json
+
+# Build / OS
+dist/
+.DS_Store
+*.log
+npm-debug.log*
