@@ -73,6 +73,7 @@ function buildApp() {
 
   // Protected routes (require X-API-Key header)
   const { authMiddleware } = require('./src/middleware');
+  app.use('/pair',     authMiddleware, require('./src/routes/pair'));
   app.use('/send',     authMiddleware, require('./src/routes/send'));
   app.use('/chats',    authMiddleware, require('./src/routes/chats'));
   app.use('/contacts', authMiddleware, require('./src/routes/contacts'));
