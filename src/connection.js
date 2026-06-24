@@ -12,6 +12,7 @@ const {
 const pino      = require('pino');
 const NodeCache = require('node-cache');
 const path      = require('path');
+const fs        = require('fs-extra');
 const chalk     = require('chalk');
 
 const { handleEvents }           = require('./handler');
@@ -19,10 +20,10 @@ const { bindToSock, getMessage } = require('./store');
 const setting                    = require('../setting');
 
 const SESSION_DIR   = path.join(__dirname, '../session');
+const CREDS_PATH    = path.join(SESSION_DIR, 'creds.json');
 const msgRetryCache = new NodeCache();
 const MAX_RECONNECT = 10;
 
-// ─── Shared mutable state ────────────────────────────────────────────
 const state = {
   sock:           null,
   status:         'disconnected',
@@ -33,8 +34,8 @@ const state = {
 
 function getSock()             { return state.sock; }
 function getConnectionStatus() { return { status: state.status, user: state.user, qr: state.qr }; }
+function hasCredentials()      { return fs.existsSync(CREDS_PATH); }
 
-// ─── Main connection function ─────────────────────────────────────────
 async function connectToWhatsApp() {
   state.status = 'connecting';
   console.log(chalk.blue('🔄 Connecting to WhatsApp…'));
@@ -68,7 +69,15 @@ async function connectToWhatsApp() {
   handleEvents(sock);
 
   sock.ev.on('connection.update', async (update) => {
-    const { connection, lastDisconnect } = update;
+    const { connection, lastDisconnect, qr } = update;
+
+    if (qr) {
+      state.qr     = qr;
+      state.status = 'qr';
+      if (!hasCredentials()) {
+        console.log(chalk.cyan(`📱 Ready for pairing — open ${setting.BASE_URL}/pair`));
+      }
+    }
 
     if (connection === 'open') {
       state.status         = 'connected';
@@ -90,7 +99,22 @@ async function connectToWhatsApp() {
       const loggedOut = code === DisconnectReason.loggedOut || code === 401;
 
       if (loggedOut) {
-        console.log(chalk.red('❌ Logged out by WhatsApp. Update SESSION_ID and restart.'));
+        if (!hasCredentials()) {
+          // Never successfully paired — WA rejected the unauthenticated socket.
+          // Stop reconnecting. User must initiate fresh session from /pair UI.
+          console.log(chalk.yellow('⚠️  WhatsApp rejected connection (not yet paired).'));
+          console.log(chalk.cyan(`   Open ${setting.BASE_URL}/pair to start a fresh pairing session.`));
+        } else {
+          console.log(chalk.red('❌ Logged out by WhatsApp. Update SESSION_ID and restart.'));
+        }
+        return;
+      }
+
+      // KEY FIX: never auto-reconnect in pairing mode.
+      // Repeated unauthenticated connections trigger WA 401 bans.
+      if (!hasCredentials()) {
+        console.log(chalk.yellow('⚠️  Connection dropped before pairing was completed.'));
+        console.log(chalk.cyan(`   Open ${setting.BASE_URL}/pair — click "Generate pairing code" to try again.`));
         return;
       }
 
@@ -104,7 +128,6 @@ async function connectToWhatsApp() {
       console.log(chalk.yellow(
         `🔄 Reconnecting in ${delay / 1000}s (attempt ${state.reconnectCount}/${MAX_RECONNECT})…`,
       ));
-
       setTimeout(() => {
         connectToWhatsApp().catch(err =>
           console.error(chalk.red('Reconnect error:'), err.message),
