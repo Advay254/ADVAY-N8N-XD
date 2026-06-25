@@ -34,7 +34,24 @@ const state = {
 
 function getSock()             { return state.sock; }
 function getConnectionStatus() { return { status: state.status, user: state.user, qr: state.qr }; }
-function hasCredentials()      { return fs.existsSync(CREDS_PATH); }
+
+/**
+ * FIXED hasCredentials() — checks creds.registered, not just file existence.
+ *
+ * Baileys creates creds.json immediately on first useMultiFileAuthState() call
+ * with registered: false. The old check (fs.existsSync) always returned true
+ * after the first connect, making the no-reconnect guard useless.
+ */
+function hasCredentials() {
+  try {
+    if (!fs.existsSync(CREDS_PATH)) return false;
+    const creds = JSON.parse(fs.readFileSync(CREDS_PATH, 'utf8'));
+    // registered becomes true only after a successful pairing
+    return creds.registered === true || (creds.me != null && creds.me.id != null);
+  } catch {
+    return false;
+  }
+}
 
 async function connectToWhatsApp() {
   state.status = 'connecting';
@@ -100,21 +117,19 @@ async function connectToWhatsApp() {
 
       if (loggedOut) {
         if (!hasCredentials()) {
-          // Never successfully paired — WA rejected the unauthenticated socket.
-          // Stop reconnecting. User must initiate fresh session from /pair UI.
           console.log(chalk.yellow('⚠️  WhatsApp rejected connection (not yet paired).'));
-          console.log(chalk.cyan(`   Open ${setting.BASE_URL}/pair to start a fresh pairing session.`));
+          console.log(chalk.cyan(`   Open ${setting.BASE_URL}/pair to start a fresh session.`));
         } else {
           console.log(chalk.red('❌ Logged out by WhatsApp. Update SESSION_ID and restart.'));
         }
         return;
       }
 
-      // KEY FIX: never auto-reconnect in pairing mode.
+      // Never auto-reconnect before pairing is complete.
       // Repeated unauthenticated connections trigger WA 401 bans.
       if (!hasCredentials()) {
         console.log(chalk.yellow('⚠️  Connection dropped before pairing was completed.'));
-        console.log(chalk.cyan(`   Open ${setting.BASE_URL}/pair — click "Generate pairing code" to try again.`));
+        console.log(chalk.cyan(`   Open ${setting.BASE_URL}/pair and click "Generate code" to try again.`));
         return;
       }
 
