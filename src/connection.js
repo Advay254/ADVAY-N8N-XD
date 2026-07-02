@@ -7,6 +7,7 @@ const {
   fetchLatestBaileysVersion,
   makeCacheableSignalKeyStore,
   jidNormalizedUser,
+  Browsers,
 } = require('@whiskeysockets/baileys');
 
 const pino      = require('pino');
@@ -83,7 +84,12 @@ async function connectToWhatsApp() {
     version,
     logger:                         silentLogger,
     printQRInTerminal:              false,
-    browser:                        ['ADVIX-MD', 'Chrome', '20.0.04'],
+    // Baileys' own docs: pairing (QR or code) requires a valid/logical
+    // browser identity here, or the final "link device" confirmation is
+    // rejected by WhatsApp's servers even though the QR/code looked fine.
+    // A made-up name+version (e.g. a fake Chrome build number) causes
+    // exactly the "Couldn't link device" failure we were hitting.
+    browser:                        Browsers.macOS('Google Chrome'),
     auth: {
       creds: authState.creds,
       keys:  makeCacheableSignalKeyStore(authState.keys, silentLogger),
