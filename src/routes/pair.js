@@ -5,11 +5,10 @@ const path    = require('path');
 const fs      = require('fs-extra');
 const QRCode  = require('qrcode');
 
-const { getSock, getConnectionStatus, connectToWhatsApp } = require('../connection');
+const { getSock, getConnectionStatus, ensureConnecting } = require('../connection');
 const { authMiddleware } = require('../middleware');
 
 const CREDS_PATH  = path.join(__dirname, '../../session/creds.json');
-const SESSION_DIR = path.join(__dirname, '../../session');
 
 // ── GET /pair  (public — open in browser) ────────────────────────────
 router.get('/', (req, res) => {
@@ -30,13 +29,7 @@ router.post('/code', authMiddleware, async (req, res) => {
       return res.status(400).json({ success: false, error: 'Valid phone with country code required. Example: 254703454155' });
     }
 
-    let sock = getSock();
-    if (!sock) {
-      await fs.emptyDir(SESSION_DIR);
-      await connectToWhatsApp();
-      await new Promise(r => setTimeout(r, 5000));
-      sock = getSock();
-    }
+    let sock = await ensureConnecting();
 
     if (!sock) return res.status(503).json({ success: false, error: 'Socket not ready. Wait 5 seconds and retry.' });
     if (sock.authState?.creds?.registered) return res.status(400).json({ success: false, error: 'Already registered. Use GET /pair/session.' });
@@ -61,14 +54,7 @@ router.get('/qr', authMiddleware, async (req, res) => {
 
     let sock = getSock();
     if (!sock) {
-      await fs.emptyDir(SESSION_DIR);
-      await connectToWhatsApp();
-      // Wait up to 10s for the QR to be generated
-      for (let i = 0; i < 20; i++) {
-        await new Promise(r => setTimeout(r, 500));
-        const s = getConnectionStatus();
-        if (s.qr || s.status === 'connected') break;
-      }
+      await ensureConnecting();
     }
 
     const { qr: currentQr, status: currentStatus } = getConnectionStatus();
