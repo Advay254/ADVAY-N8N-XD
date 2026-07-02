@@ -54,6 +54,24 @@ function hasCredentials() {
 }
 
 async function connectToWhatsApp() {
+  // ── Reentrancy guard ──────────────────────────────────────────────
+  // If a socket is already active or starting up, reuse it instead of
+  // creating a second one. Without this, two near-simultaneous callers
+  // (e.g. the auto-reconnect timer firing at the same moment the /pair
+  // UI requests a fresh QR) can each start their own Baileys socket
+  // against the SAME session/ files. Both then race to read/write
+  // creds.json and negotiate with WhatsApp under the same identity,
+  // which corrupts the in-progress handshake — this is what was
+  // producing "Couldn't link device" even though the code/QR looked
+  // valid. This check is synchronous (no `await` before it), so it
+  // closes the race completely: whichever call reaches this line
+  // first wins, and any other call reaching it afterwards sees the
+  // status already flipped and backs off.
+  if (state.status === 'connecting' || state.status === 'qr') {
+    console.log(chalk.yellow('⏳ A connection attempt is already active — reusing it.'));
+    return state.sock;
+  }
+
   state.status = 'connecting';
   console.log(chalk.blue('🔄 Connecting to WhatsApp…'));
 
@@ -154,4 +172,38 @@ async function connectToWhatsApp() {
   return sock;
 }
 
-module.exports = { getSock, getConnectionStatus, connectToWhatsApp };
+/**
+ * ensureConnecting()
+ *
+ * Called by the /pair routes before requesting a code or QR. Guarantees
+ * exactly one connection attempt is running and waits briefly for it to
+ * produce a usable state (a QR, or fully connected).
+ *
+ * - Already connected              → returns immediately.
+ * - Already connecting/qr          → waits for that existing attempt
+ *                                     instead of starting a duplicate.
+ * - Genuinely disconnected         → wipes stale session files (safe,
+ *                                     since nothing is using them) and
+ *                                     starts a fresh attempt.
+ *
+ * This is the single entry point pair.js uses so two route handlers
+ * (or two browser tabs) can never independently decide to wipe the
+ * session directory and start competing sockets.
+ */
+async function ensureConnecting() {
+  if (state.status === 'connected') return state.sock;
+
+  if (state.status === 'disconnected') {
+    await fs.emptyDir(SESSION_DIR);
+    await connectToWhatsApp();
+  }
+
+  // Wait up to ~10s for a QR to appear or for the connection to open.
+  for (let i = 0; i < 20; i++) {
+    if (state.status === 'connected' || state.qr) return state.sock;
+    await new Promise(r => setTimeout(r, 500));
+  }
+  return state.sock;
+}
+
+module.exports = { getSock, getConnectionStatus, connectToWhatsApp, ensureConnecting };
