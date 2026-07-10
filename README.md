@@ -19,16 +19,16 @@ WhatsApp ──► ADVIX-MD (Baileys) ──► POST webhook ──► n8n
 
 ## Quick start
 
-### 1 — Generate a SESSION_ID
+### 1 — Deploy first, pair second
 
-Go to **https://starcore-pair.vercel.app**, enter your number and scan the QR  
-(or use pairing code). Copy the string that starts with `advix~`.
+Deploy the service **without** a `SESSION_ID` set. With no session, the bot
+boots straight into pairing mode and serves its own pairing UI at `/pair`.
 
 ### 2 — Configure
 
 ```bash
 cp .env.example .env
-# Fill in SESSION_ID, WEBHOOK_URL, API_KEY, BASE_URL
+# Fill in WEBHOOK_URL, API_KEY, BASE_URL — leave SESSION_ID blank for now
 ```
 
 ### 3 — Run
@@ -38,8 +38,25 @@ npm install
 npm start
 ```
 
-On first start the bot decodes `SESSION_ID` → writes `session/creds.json` → connects.  
-On every subsequent restart it reuses the existing `session/creds.json` directly.
+### 4 — Pair on your OWN deployed instance
+
+Open `<BASE_URL>/pair` (e.g. `https://your-service.onrender.com/pair`) —
+**not** any third-party pairing site — enter your `API_KEY` when prompted,
+then scan the QR or request a pairing code. This talks directly to the
+Baileys socket running inside *this* service, so the device link is
+registered against the exact instance that will keep the connection alive.
+
+Once connected, the `/pair` page shows a `SESSION_ID` (prefixed `advix~`).
+Copy it into your `SESSION_ID` env var and redeploy — every restart after
+that reuses `session/creds.json` directly instead of re-pairing.
+
+> ⚠️ **Never generate your SESSION_ID on someone else's pairing site.**
+> A session string is a live, working copy of your WhatsApp Web login —
+> anyone who has it can read your chats and send messages as you, and a
+> session paired on a different server/Baileys instance than the one that
+> will actually run frequently fails to stay connected (WhatsApp treats it
+> as a suspicious device swap and can log it straight back out). Always
+> pair through your own `/pair` endpoint above.
 
 ---
 
