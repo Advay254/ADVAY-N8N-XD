@@ -5,7 +5,7 @@ const path    = require('path');
 const fs      = require('fs-extra');
 const QRCode  = require('qrcode');
 
-const { getSock, getConnectionStatus, ensureConnecting } = require('../connection');
+const { getSock, getConnectionStatus, ensureConnecting, ensureSocket } = require('../connection');
 const { authMiddleware } = require('../middleware');
 
 const CREDS_PATH  = path.join(__dirname, '../../session/creds.json');
@@ -29,7 +29,11 @@ router.post('/code', authMiddleware, async (req, res) => {
       return res.status(400).json({ success: false, error: 'Valid phone with country code required. Example: 254703454155' });
     }
 
-    let sock = await ensureConnecting();
+    // ensureSocket(), NOT ensureConnecting() — the code must be requested
+    // before Baileys has a chance to emit a QR for this socket, otherwise
+    // WhatsApp has already committed to the QR flow and the pairing code
+    // will generate but never actually confirm on the phone.
+    let sock = await ensureSocket();
 
     if (!sock) return res.status(503).json({ success: false, error: 'Socket not ready. Wait 5 seconds and retry.' });
     if (sock.authState?.creds?.registered) return res.status(400).json({ success: false, error: 'Already registered. Use GET /pair/session.' });
