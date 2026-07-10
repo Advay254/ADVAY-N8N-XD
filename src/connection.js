@@ -212,4 +212,41 @@ async function ensureConnecting() {
   return state.sock;
 }
 
-module.exports = { getSock, getConnectionStatus, connectToWhatsApp, ensureConnecting };
+/**
+ * ensureSocket() — used by the PAIRING-CODE flow only.
+ *
+ * Unlike ensureConnecting(), this does NOT wait for a QR to appear before
+ * returning. It hands back the socket as soon as it exists.
+ *
+ * Why this matters: Baileys only generates a QR because nothing has claimed
+ * the "pairing code" path yet. sock.requestPairingCode() has to be called
+ * before WhatsApp's servers commit to the QR flow for that socket — call it
+ * after a QR has already been issued (which is what ensureConnecting()'s
+ * "wait for state.qr" loop guarantees will have happened) and the code
+ * comes back looking valid but the phone-side confirmation never lands,
+ * which is exactly the "generates a code, never connects" symptom.
+ * This is also how FEE-XMD's pairing works — it never touches QR at all,
+ * it requests the code the moment the socket is created.
+ */
+async function ensureSocket() {
+  if (state.status === 'connected') return state.sock;
+
+  if (state.status === 'disconnected') {
+    await fs.emptyDir(SESSION_DIR);
+    await connectToWhatsApp();
+    // connectToWhatsApp() returns as soon as the socket is constructed —
+    // before Baileys has processed any server frames — so state.sock is
+    // already the fresh, un-QR'd socket at this point.
+    return state.sock;
+  }
+
+  // A connection attempt is already in flight (status 'connecting'/'qr').
+  // Grab whatever socket instance is currently active rather than waiting.
+  for (let i = 0; i < 20; i++) {
+    if (state.status === 'connected' || state.sock) return state.sock;
+    await new Promise(r => setTimeout(r, 200));
+  }
+  return state.sock;
+}
+
+module.exports = { getSock, getConnectionStatus, connectToWhatsApp, ensureConnecting, ensureSocket };
