@@ -25,29 +25,30 @@ const CREDS_PATH    = path.join(SESSION_DIR, 'creds.json');
 const msgRetryCache = new NodeCache();
 const MAX_RECONNECT = 10;
 
+// Pairing-code only — no QR support. state.status is one of:
+// 'disconnected' | 'connecting' | 'connected'
 const state = {
   sock:           null,
   status:         'disconnected',
   user:           null,
-  qr:             null,
   reconnectCount: 0,
 };
 
 function getSock()             { return state.sock; }
-function getConnectionStatus() { return { status: state.status, user: state.user, qr: state.qr }; }
+function getConnectionStatus() { return { status: state.status, user: state.user }; }
 
 /**
- * FIXED hasCredentials() — checks creds.registered, not just file existence.
+ * hasCredentials() checks creds.registered, not just file existence.
  *
  * Baileys creates creds.json immediately on first useMultiFileAuthState() call
- * with registered: false. The old check (fs.existsSync) always returned true
- * after the first connect, making the no-reconnect guard useless.
+ * with registered: false. A plain fs.existsSync() check would always return
+ * true after the first connect attempt, making the no-reconnect guard below
+ * useless.
  */
 function hasCredentials() {
   try {
     if (!fs.existsSync(CREDS_PATH)) return false;
     const creds = JSON.parse(fs.readFileSync(CREDS_PATH, 'utf8'));
-    // registered becomes true only after a successful pairing
     return creds.registered === true || (creds.me != null && creds.me.id != null);
   } catch {
     return false;
@@ -59,16 +60,16 @@ async function connectToWhatsApp() {
   // If a socket is already active or starting up, reuse it instead of
   // creating a second one. Without this, two near-simultaneous callers
   // (e.g. the auto-reconnect timer firing at the same moment the /pair
-  // UI requests a fresh QR) can each start their own Baileys socket
+  // UI requests a fresh code) can each start their own Baileys socket
   // against the SAME session/ files. Both then race to read/write
   // creds.json and negotiate with WhatsApp under the same identity,
   // which corrupts the in-progress handshake — this is what was
-  // producing "Couldn't link device" even though the code/QR looked
-  // valid. This check is synchronous (no `await` before it), so it
-  // closes the race completely: whichever call reaches this line
-  // first wins, and any other call reaching it afterwards sees the
-  // status already flipped and backs off.
-  if (state.status === 'connecting' || state.status === 'qr') {
+  // producing "Couldn't link device" even though the code looked valid.
+  // This check is synchronous (no `await` before it), so it closes the
+  // race completely: whichever call reaches this line first wins, and
+  // any other call reaching it afterwards sees the status already
+  // flipped and backs off.
+  if (state.status === 'connecting') {
     console.log(chalk.yellow('⏳ A connection attempt is already active — reusing it.'));
     return state.sock;
   }
@@ -84,9 +85,9 @@ async function connectToWhatsApp() {
     version,
     logger:                         silentLogger,
     printQRInTerminal:              false,
-    // Baileys' own docs: pairing (QR or code) requires a valid/logical
+    // Baileys' own docs: pairing (by code) requires a valid/logical
     // browser identity here, or the final "link device" confirmation is
-    // rejected by WhatsApp's servers even though the QR/code looked fine.
+    // rejected by WhatsApp's servers even though the code looked fine.
     // A made-up name+version (e.g. a fake Chrome build number) causes
     // exactly the "Couldn't link device" failure we were hitting.
     browser:                        Browsers.macOS('Google Chrome'),
@@ -110,19 +111,14 @@ async function connectToWhatsApp() {
   handleEvents(sock);
 
   sock.ev.on('connection.update', async (update) => {
-    const { connection, lastDisconnect, qr } = update;
-
-    if (qr) {
-      state.qr     = qr;
-      state.status = 'qr';
-      if (!hasCredentials()) {
-        console.log(chalk.cyan(`📱 Ready for pairing — open ${setting.BASE_URL}/pair`));
-      }
-    }
+    const { connection, lastDisconnect } = update;
+    // No QR handling — this bot pairs by phone number/code only. If
+    // Baileys ever surfaces `update.qr` (it shouldn't, since a pairing
+    // code is always requested before that would happen — see
+    // ensureConnecting() below) it's simply ignored.
 
     if (connection === 'open') {
       state.status         = 'connected';
-      state.qr             = null;
       state.reconnectCount = 0;
       state.user = {
         id:    sock.user.id,
@@ -181,20 +177,29 @@ async function connectToWhatsApp() {
 /**
  * ensureConnecting()
  *
- * Called by the /pair routes before requesting a code or QR. Guarantees
- * exactly one connection attempt is running and waits briefly for it to
- * produce a usable state (a QR, or fully connected).
+ * Called by /pair/code before requesting a pairing code. Guarantees exactly
+ * one connection attempt is running and hands back the socket the moment it
+ * exists.
  *
- * - Already connected              → returns immediately.
- * - Already connecting/qr          → waits for that existing attempt
- *                                     instead of starting a duplicate.
- * - Genuinely disconnected         → wipes stale session files (safe,
- *                                     since nothing is using them) and
- *                                     starts a fresh attempt.
+ * Deliberately does NOT wait for any "ready" event before returning —
+ * sock.requestPairingCode() has to be called before WhatsApp's servers
+ * commit that socket to a QR-based flow. Waiting first (e.g. for a QR, back
+ * when this bot still supported QR pairing) meant the code was requested
+ * too late: it would generate and display fine, but the phone-side
+ * confirmation would never land. connectToWhatsApp() returns synchronously
+ * right after the socket is constructed — before any server frames have
+ * been processed — so the socket handed back here is always "fresh".
  *
- * This is the single entry point pair.js uses so two route handlers
- * (or two browser tabs) can never independently decide to wipe the
- * session directory and start competing sockets.
+ * - Already connected      → returns immediately.
+ * - Already connecting     → waits briefly for that existing attempt's
+ *                             socket instance rather than starting a
+ *                             duplicate.
+ * - Genuinely disconnected → wipes stale session files (safe, since
+ *                             nothing is using them) and starts fresh.
+ *
+ * This is the single entry point pair.js uses so two route handlers (or two
+ * browser tabs) can never independently decide to wipe the session
+ * directory and start competing sockets.
  */
 async function ensureConnecting() {
   if (state.status === 'connected') return state.sock;
@@ -202,46 +207,11 @@ async function ensureConnecting() {
   if (state.status === 'disconnected') {
     await fs.emptyDir(SESSION_DIR);
     await connectToWhatsApp();
-  }
-
-  // Wait up to ~10s for a QR to appear or for the connection to open.
-  for (let i = 0; i < 20; i++) {
-    if (state.status === 'connected' || state.qr) return state.sock;
-    await new Promise(r => setTimeout(r, 500));
-  }
-  return state.sock;
-}
-
-/**
- * ensureSocket() — used by the PAIRING-CODE flow only.
- *
- * Unlike ensureConnecting(), this does NOT wait for a QR to appear before
- * returning. It hands back the socket as soon as it exists.
- *
- * Why this matters: Baileys only generates a QR because nothing has claimed
- * the "pairing code" path yet. sock.requestPairingCode() has to be called
- * before WhatsApp's servers commit to the QR flow for that socket — call it
- * after a QR has already been issued (which is what ensureConnecting()'s
- * "wait for state.qr" loop guarantees will have happened) and the code
- * comes back looking valid but the phone-side confirmation never lands,
- * which is exactly the "generates a code, never connects" symptom.
- * This is also how FEE-XMD's pairing works — it never touches QR at all,
- * it requests the code the moment the socket is created.
- */
-async function ensureSocket() {
-  if (state.status === 'connected') return state.sock;
-
-  if (state.status === 'disconnected') {
-    await fs.emptyDir(SESSION_DIR);
-    await connectToWhatsApp();
-    // connectToWhatsApp() returns as soon as the socket is constructed —
-    // before Baileys has processed any server frames — so state.sock is
-    // already the fresh, un-QR'd socket at this point.
     return state.sock;
   }
 
-  // A connection attempt is already in flight (status 'connecting'/'qr').
-  // Grab whatever socket instance is currently active rather than waiting.
+  // A connection attempt is already in flight — grab its socket as soon
+  // as it exists rather than waiting on any connection.update event.
   for (let i = 0; i < 20; i++) {
     if (state.status === 'connected' || state.sock) return state.sock;
     await new Promise(r => setTimeout(r, 200));
@@ -249,4 +219,4 @@ async function ensureSocket() {
   return state.sock;
 }
 
-module.exports = { getSock, getConnectionStatus, connectToWhatsApp, ensureConnecting, ensureSocket };
+module.exports = { getSock, getConnectionStatus, connectToWhatsApp, ensureConnecting };
