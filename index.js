@@ -60,11 +60,12 @@ function buildApp() {
 
   // ── Protected routes (require X-API-Key) ────────────────────────
   const { authMiddleware } = require('./src/middleware');
-  app.use('/send',     authMiddleware, require('./src/routes/send'));
-  app.use('/chats',    authMiddleware, require('./src/routes/chats'));
-  app.use('/contacts', authMiddleware, require('./src/routes/contacts'));
-  app.use('/groups',   authMiddleware, require('./src/routes/groups'));
-  app.use('/status',   authMiddleware, require('./src/routes/status'));
+  const { apiRateLimit }   = require('./src/rateLimiter');
+  app.use('/send',     authMiddleware, apiRateLimit, require('./src/routes/send'));
+  app.use('/chats',    authMiddleware, apiRateLimit, require('./src/routes/chats'));
+  app.use('/contacts', authMiddleware, apiRateLimit, require('./src/routes/contacts'));
+  app.use('/groups',   authMiddleware, apiRateLimit, require('./src/routes/groups'));
+  app.use('/status',   authMiddleware, apiRateLimit, require('./src/routes/status'));
 
   app.use((req, res) => res.status(404).json({ success: false, error: 'Endpoint not found.' }));
 
