@@ -3,9 +3,8 @@
 const router  = require('express').Router();
 const path    = require('path');
 const fs      = require('fs-extra');
-const QRCode  = require('qrcode');
 
-const { getSock, getConnectionStatus, ensureConnecting, ensureSocket } = require('../connection');
+const { getConnectionStatus, ensureConnecting } = require('../connection');
 const { authMiddleware } = require('../middleware');
 
 const CREDS_PATH  = path.join(__dirname, '../../session/creds.json');
@@ -29,11 +28,7 @@ router.post('/code', authMiddleware, async (req, res) => {
       return res.status(400).json({ success: false, error: 'Valid phone with country code required. Example: 254703454155' });
     }
 
-    // ensureSocket(), NOT ensureConnecting() — the code must be requested
-    // before Baileys has a chance to emit a QR for this socket, otherwise
-    // WhatsApp has already committed to the QR flow and the pairing code
-    // will generate but never actually confirm on the phone.
-    let sock = await ensureSocket();
+    let sock = await ensureConnecting();
 
     if (!sock) return res.status(503).json({ success: false, error: 'Socket not ready. Wait 5 seconds and retry.' });
     if (sock.authState?.creds?.registered) return res.status(400).json({ success: false, error: 'Already registered. Use GET /pair/session.' });
@@ -46,30 +41,6 @@ router.post('/code', authMiddleware, async (req, res) => {
     const msg = e.message || String(e);
     if (msg.includes('rate') || msg.includes('429')) return res.status(429).json({ success: false, error: 'Rate limited. Wait 60 seconds.' });
     return res.status(500).json({ success: false, error: msg });
-  }
-});
-
-// ── GET /pair/qr  — returns current QR as base64 data URL ────────────
-router.get('/qr', authMiddleware, async (req, res) => {
-  try {
-    const { status, qr } = getConnectionStatus();
-
-    if (status === 'connected') return res.json({ success: false, error: 'Already connected.' });
-
-    let sock = getSock();
-    if (!sock) {
-      await ensureConnecting();
-    }
-
-    const { qr: currentQr, status: currentStatus } = getConnectionStatus();
-
-    if (currentStatus === 'connected') return res.json({ success: false, error: 'Already connected.' });
-    if (!currentQr) return res.status(503).json({ success: false, error: 'QR not ready yet. Wait 3 seconds and retry.' });
-
-    const dataUrl = await QRCode.toDataURL(currentQr, { width: 300, margin: 2 });
-    return res.json({ success: true, qr: dataUrl });
-  } catch (e) {
-    return res.status(500).json({ success: false, error: e.message });
   }
 });
 
@@ -118,14 +89,9 @@ body{background:var(--bg);color:var(--tx);font-family:-apple-system,BlinkMacSyst
   border-radius:8px;border:1px solid var(--bd);font-size:12px;color:var(--mu);margin-bottom:28px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--bd);flex-shrink:0;transition:background .3s}
 .dot.connected{background:var(--ac);box-shadow:0 0 6px var(--ac)}
-.dot.connecting,.dot.qr{background:var(--ac2);animation:pulse 1.2s infinite}
+.dot.connecting{background:var(--ac2);animation:pulse 1.2s infinite}
 .dot.disconnected{background:var(--er)}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
-/* Mode tabs */
-.tabs{display:flex;gap:4px;background:var(--bg);border-radius:10px;padding:4px;margin-bottom:20px;border:1px solid var(--bd)}
-.tab{flex:1;padding:10px;border:none;border-radius:8px;cursor:pointer;font-size:13px;
-  font-weight:600;background:transparent;color:var(--mu);transition:all .2s}
-.tab.active{background:var(--sf);color:var(--tx);box-shadow:0 1px 4px rgba(0,0,0,.4)}
 /* Steps */
 .step{display:none;flex-direction:column;gap:16px;animation:fi .25s ease}
 .step.active{display:flex}
@@ -157,15 +123,6 @@ input::placeholder{color:var(--bd)}
 .cval{font-size:40px;font-weight:800;letter-spacing:8px;color:var(--ac);font-family:'Courier New',monospace}
 .ctmr{margin-top:10px;font-size:12px;color:var(--mu)}
 .ctmr span{color:var(--ac);font-weight:700}
-/* QR */
-.qrbox{background:var(--bg);border:1.5px solid var(--bd);border-radius:10px;padding:20px;
-  display:flex;flex-direction:column;align-items:center;gap:12px;min-height:200px;
-  justify-content:center;text-align:center}
-.qrbox img{border-radius:8px;max-width:220px;border:8px solid #fff}
-.qrbox .qr-hint{font-size:12px;color:var(--mu);line-height:1.5}
-.qr-refresh{background:transparent;border:1px solid var(--bd);color:var(--mu);
-  border-radius:8px;padding:8px 16px;cursor:pointer;font-size:12px;transition:all .2s}
-.qr-refresh:hover{border-color:var(--ac);color:var(--ac)}
 /* Instructions */
 .il{display:flex;flex-direction:column;gap:10px;padding:16px;background:var(--bg);
   border-radius:10px;border:1px solid var(--bd)}
@@ -206,47 +163,25 @@ input::placeholder{color:var(--bd)}
     <span id="stxt">Checking…</span>
   </div>
 
-  <!-- Mode selector -->
-  <div class="tabs" id="modeTabs">
-    <button class="tab active" onclick="setMode('code')">🔢 Phone number</button>
-    <button class="tab" onclick="setMode('qr')">📷 QR code</button>
-  </div>
-
-  <!-- ── STEP 1 (shared) ── -->
+  <!-- ── STEP 1 ── -->
   <div class="step active" id="s1">
-    <!-- Phone number mode -->
-    <div id="phoneMode">
-      <div class="shdr"><div class="snum">1</div>Enter your number</div>
-      <h2>Link your WhatsApp</h2>
-      <p class="sub">Enter your WhatsApp number with country code. A pairing code will appear instantly.</p>
-      <div class="ig">
-        <label for="ph">Phone number</label>
-        <div class="pw"><span class="pic">📱</span>
-          <input type="tel" id="ph" placeholder="254703454155" inputmode="numeric"/>
-        </div>
+    <div class="shdr"><div class="snum">1</div>Enter your number</div>
+    <h2>Link your WhatsApp</h2>
+    <p class="sub">Enter your WhatsApp number with country code. A pairing code will appear instantly.</p>
+    <div class="ig">
+      <label for="ph">Phone number</label>
+      <div class="pw"><span class="pic">📱</span>
+        <input type="tel" id="ph" placeholder="254703454155" inputmode="numeric"/>
       </div>
-      <div class="al er-al" id="e1"></div>
-      <button class="btn bp" id="genBtn" onclick="getCode()">
-        <div class="sp" id="sp1"></div>
-        <span id="genLbl">Generate pairing code</span>
-      </button>
     </div>
-
-    <!-- QR mode -->
-    <div id="qrMode" style="display:none">
-      <div class="shdr"><div class="snum">1</div>Scan QR code</div>
-      <h2>Link with QR</h2>
-      <p class="sub">Scan this code with WhatsApp. Works for all account types including WhatsApp Business.</p>
-      <div class="qrbox" id="qrbox">
-        <div class="sp show" id="qrSp" style="width:32px;height:32px;border-width:3px;border-top-color:var(--ac)"></div>
-        <p class="qr-hint">Loading QR code…</p>
-      </div>
-      <div class="al er-al" id="eqr"></div>
-      <button class="qr-refresh" onclick="loadQR()">↻ Refresh QR</button>
-    </div>
+    <div class="al er-al" id="e1"></div>
+    <button class="btn bp" id="genBtn" onclick="getCode()">
+      <div class="sp" id="sp1"></div>
+      <span id="genLbl">Generate pairing code</span>
+    </button>
   </div>
 
-  <!-- ── STEP 2 (code mode only) ── -->
+  <!-- ── STEP 2 ── -->
   <div class="step" id="s2">
     <div class="shdr"><div class="snum">2</div>Enter code in WhatsApp</div>
     <h2>Your pairing code</h2>
@@ -292,7 +227,7 @@ const KEY = localStorage.getItem('advix_key') || (() => {
   return k;
 })();
 
-let mode = 'code', tmrInt = null, qrInt = null, secs = 160;
+let tmrInt = null, secs = 160;
 
 // ── Status poll ───────────────────────────────────────────────────────
 async function poll() {
@@ -305,52 +240,16 @@ async function poll() {
     if (d.status === 'connected') {
       txt.textContent = 'Connected — ' + (d.user?.name || '') + ' (' + (d.user?.phone || '') + ')';
       const s2 = document.getElementById('s2');
-      const s1 = document.getElementById('s1');
-      const inS2 = s2.classList.contains('active');
-      const inQR = mode === 'qr' && s1.classList.contains('active');
-      if (inS2 || inQR) await loadSID();
+      if (s2.classList.contains('active')) await loadSID();
     } else if (d.status === 'connecting') txt.textContent = 'Connecting…';
-    else if (d.status === 'qr') txt.textContent = 'Ready — scan QR or enter code';
     else txt.textContent = 'Disconnected';
   } catch { document.getElementById('stxt').textContent = 'Cannot reach server'; }
 }
 poll(); setInterval(poll, 3000);
 
-// ── Mode switch ───────────────────────────────────────────────────────
-function setMode(m) {
-  mode = m;
-  document.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('active', (m==='code'&&i===0)||(m==='qr'&&i===1)));
-  document.getElementById('phoneMode').style.display = m === 'code' ? '' : 'none';
-  document.getElementById('qrMode').style.display    = m === 'qr'   ? '' : 'none';
-  if (m === 'qr') loadQR();
-}
-
-// ── QR ────────────────────────────────────────────────────────────────
-async function loadQR() {
-  const box = document.getElementById('qrbox');
-  const eqr = document.getElementById('eqr');
-  eqr.classList.remove('show');
-  box.innerHTML = '<div class="sp show" style="width:32px;height:32px;border-width:3px;border-top-color:var(--ac)"></div><p class="qr-hint">Loading…</p>';
-  try {
-    const r = await fetch('/pair/qr', { headers: { 'X-API-Key': KEY } });
-    const d = await r.json();
-    if (!d.success) {
-      box.innerHTML = '<p class="qr-hint" style="color:var(--mu)">' + (d.error || 'QR not ready') + '</p>';
-      return;
-    }
-    box.innerHTML = '<img src="' + d.qr + '" alt="QR Code"/>' +
-      '<p class="qr-hint">Open WhatsApp → Settings → Linked Devices<br>→ Link a Device → scan this code</p>';
-    // Auto-refresh QR every 20s (WA refreshes it on the same interval)
-    if (qrInt) clearInterval(qrInt);
-    qrInt = setInterval(loadQR, 20000);
-  } catch (e) {
-    box.innerHTML = '<p class="qr-hint" style="color:var(--er)">Failed to load QR: ' + e.message + '</p>';
-  }
-}
-
 // ── Phone pairing ─────────────────────────────────────────────────────
 async function getCode() {
-  const phone = document.getElementById('ph').value.replace(/\D/g,'');
+  const phone = document.getElementById('ph').value.replace(/\\D/g,'');
   const e1    = document.getElementById('e1');
   e1.classList.remove('show');
   if (!phone || phone.length < 7) {
@@ -396,7 +295,7 @@ async function loadSID() {
     const r = await fetch('/pair/session',{headers:{'X-API-Key':KEY}});
     const d = await r.json();
     if(!d.success) return;
-    clearInterval(tmrInt); clearInterval(qrInt);
+    clearInterval(tmrInt);
     document.getElementById('sid').textContent = d.sessionId;
     show('s3');
   } catch {}

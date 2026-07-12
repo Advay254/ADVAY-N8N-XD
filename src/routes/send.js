@@ -5,6 +5,7 @@ const multer  = require('multer');
 const setting = require('../../setting');
 const { getSock }          = require('../connection');
 const { checkConnection }  = require('../middleware');
+const { waSendGate }       = require('../rateLimiter');
 const { normalizeJid }     = require('../utils');
 const { getMessage }       = require('../store');
 
@@ -13,7 +14,7 @@ const upload    = multer({ storage: multer.memoryStorage(), limits: { fileSize: 
 
 function quoted(jid, id) { if (!id) return {}; const m = getMessage(jid, id); return m ? { quoted: m } : {}; }
 
-router.post('/text', checkConnection, async (req, res) => {
+router.post('/text', checkConnection, waSendGate, async (req, res) => {
   try {
     const { to, text, quotedMessageId } = req.body;
     if (!to || !text) return res.status(400).json({ success: false, error: '`to` and `text` are required.' });
@@ -23,7 +24,7 @@ router.post('/text', checkConnection, async (req, res) => {
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
-router.post('/image', checkConnection, upload.single('file'), async (req, res) => {
+router.post('/image', checkConnection, upload.single('file'), waSendGate, async (req, res) => {
   try {
     const { to, caption = '', url, quotedMessageId } = req.body;
     if (!to) return res.status(400).json({ success: false, error: '`to` is required.' });
@@ -35,7 +36,7 @@ router.post('/image', checkConnection, upload.single('file'), async (req, res) =
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
-router.post('/video', checkConnection, upload.single('file'), async (req, res) => {
+router.post('/video', checkConnection, upload.single('file'), waSendGate, async (req, res) => {
   try {
     const { to, caption = '', url, quotedMessageId } = req.body;
     if (!to) return res.status(400).json({ success: false, error: '`to` is required.' });
@@ -47,7 +48,7 @@ router.post('/video', checkConnection, upload.single('file'), async (req, res) =
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
-router.post('/audio', checkConnection, upload.single('file'), async (req, res) => {
+router.post('/audio', checkConnection, upload.single('file'), waSendGate, async (req, res) => {
   try {
     const { to, url, ptt, quotedMessageId } = req.body;
     if (!to) return res.status(400).json({ success: false, error: '`to` is required.' });
@@ -62,7 +63,7 @@ router.post('/audio', checkConnection, upload.single('file'), async (req, res) =
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
-router.post('/document', checkConnection, upload.single('file'), async (req, res) => {
+router.post('/document', checkConnection, upload.single('file'), waSendGate, async (req, res) => {
   try {
     const { to, url, filename, caption = '', mimetype, quotedMessageId } = req.body;
     if (!to) return res.status(400).json({ success: false, error: '`to` is required.' });
@@ -76,7 +77,7 @@ router.post('/document', checkConnection, upload.single('file'), async (req, res
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
-router.post('/reaction', checkConnection, async (req, res) => {
+router.post('/reaction', checkConnection, waSendGate, async (req, res) => {
   try {
     const { to, messageId, emoji } = req.body;
     if (!to || !messageId || emoji === undefined) return res.status(400).json({ success: false, error: '`to`, `messageId`, and `emoji` are required.' });
@@ -88,7 +89,7 @@ router.post('/reaction', checkConnection, async (req, res) => {
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
-router.post('/location', checkConnection, async (req, res) => {
+router.post('/location', checkConnection, waSendGate, async (req, res) => {
   try {
     const { to, latitude, longitude, name = '', address = '', quotedMessageId } = req.body;
     if (!to || latitude === undefined || longitude === undefined) return res.status(400).json({ success: false, error: '`to`, `latitude`, `longitude` required.' });
@@ -98,7 +99,7 @@ router.post('/location', checkConnection, async (req, res) => {
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
-router.post('/contact', checkConnection, async (req, res) => {
+router.post('/contact', checkConnection, waSendGate, async (req, res) => {
   try {
     const { to, contactName, contactPhone, quotedMessageId } = req.body;
     if (!to || !contactName || !contactPhone) return res.status(400).json({ success: false, error: '`to`, `contactName`, `contactPhone` required.' });
@@ -110,7 +111,7 @@ router.post('/contact', checkConnection, async (req, res) => {
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
-router.post('/poll', checkConnection, async (req, res) => {
+router.post('/poll', checkConnection, waSendGate, async (req, res) => {
   try {
     const { to, question, options: opts, multiSelect = false } = req.body;
     if (!to || !question || !Array.isArray(opts) || opts.length < 2) return res.status(400).json({ success: false, error: '`to`, `question`, `options` (min 2) required.' });
