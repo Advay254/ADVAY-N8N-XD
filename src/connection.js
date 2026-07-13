@@ -39,18 +39,31 @@ function getSock()             { return state.sock; }
 function getConnectionStatus() { return { status: state.status, user: state.user }; }
 
 /**
- * hasCredentials() checks creds.registered, not just file existence.
+ * hasCredentials() checks creds.registered — NOT creds.me, and not just file
+ * existence.
  *
- * Baileys creates creds.json immediately on first useMultiFileAuthState() call
- * with registered: false. A plain fs.existsSync() check would always return
- * true after the first connect attempt, making the no-reconnect guard below
- * useless.
+ * Baileys creates creds.json immediately on first useMultiFileAuthState()
+ * call with registered: false, so a plain fs.existsSync() check would
+ * always return true after the first connect attempt.
+ *
+ * creds.me is NOT a safe signal either, even though it looks like one.
+ * sock.requestPairingCode() sets authState.creds.me and saves it to disk
+ * the moment a code is requested — before WhatsApp has confirmed anything.
+ * If someone requests a code and never actually completes pairing on their
+ * phone, creds.me is still sitting there on disk. Treating that as "has
+ * credentials" makes the next reconnect attempt a LOGIN (using an identity
+ * WhatsApp never actually approved) instead of a fresh registration —
+ * WhatsApp correctly rejects that as unauthorized, which is why a failed
+ * pairing attempt was showing up as "❌ Logged out by WhatsApp" on a
+ * subsequent reconnect. authState.creds.registered is only ever set to
+ * true deep inside Baileys' own handling of a genuine, server-confirmed
+ * pairing response — that's the one real signal.
  */
 function hasCredentials() {
   try {
     if (!fs.existsSync(CREDS_PATH)) return false;
     const creds = JSON.parse(fs.readFileSync(CREDS_PATH, 'utf8'));
-    return creds.registered === true || (creds.me != null && creds.me.id != null);
+    return creds.registered === true;
   } catch {
     return false;
   }
@@ -86,12 +99,16 @@ async function connectToWhatsApp() {
     version,
     logger:                         silentLogger,
     printQRInTerminal:              false,
-    // Baileys' own docs: pairing (by code) requires a valid/logical
-    // browser identity here, or the final "link device" confirmation is
-    // rejected by WhatsApp's servers even though the code looked fine.
-    // A made-up name+version (e.g. a fake Chrome build number) causes
-    // exactly the "Couldn't link device" failure we were hitting.
-    browser:                        Browsers.macOS('Google Chrome'),
+    // WhatsApp does an EXACT string match on this against a small fixed
+    // table (Chrome/Edge/Firefox/IE/Opera/Safari) to compute the
+    // "companion platform id" sent in the pairing-code registration IQ.
+    // Anything that doesn't match exactly — including something as close
+    // as "Google Chrome" — falls through to an "unrecognized platform"
+    // value, which WhatsApp accepts the code for but then silently
+    // rejects at the final device-link confirmation. That produces
+    // exactly "Couldn't link device" on the phone with zero server-side
+    // error on our end. Must be exactly 'Chrome'.
+    browser:                        Browsers.macOS('Chrome'),
     auth: {
       creds: authState.creds,
       keys:  makeCacheableSignalKeyStore(authState.keys, silentLogger),
