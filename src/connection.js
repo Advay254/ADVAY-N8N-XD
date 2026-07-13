@@ -4,14 +4,12 @@ const {
   default: makeWASocket,
   useMultiFileAuthState,
   DisconnectReason,
-  fetchLatestBaileysVersion,
   makeCacheableSignalKeyStore,
   jidNormalizedUser,
   Browsers,
 } = require('@whiskeysockets/baileys');
 
 const pino      = require('pino');
-const NodeCache = require('node-cache');
 const path      = require('path');
 const fs        = require('fs-extra');
 const chalk     = require('chalk');
@@ -22,16 +20,15 @@ const setting                    = require('../setting');
 
 const SESSION_DIR   = path.join(__dirname, '../session');
 const CREDS_PATH    = path.join(SESSION_DIR, 'creds.json');
-const msgRetryCache = new NodeCache();
 const MAX_RECONNECT = 10;
 
 // Pairing-code only — no QR support. state.status is one of:
 // 'disconnected' | 'connecting' | 'connected'
 const state = {
-  sock:           null,
-  status:         'disconnected',
-  user:           null,
-  reconnectCount: 0,
+  sock:            null,
+  status:          'disconnected',
+  user:            null,
+  reconnectCount:  0,
   socketCreatedAt: 0,
 };
 
@@ -49,15 +46,9 @@ function getConnectionStatus() { return { status: state.status, user: state.user
  * creds.me is NOT a safe signal either, even though it looks like one.
  * sock.requestPairingCode() sets authState.creds.me and saves it to disk
  * the moment a code is requested — before WhatsApp has confirmed anything.
- * If someone requests a code and never actually completes pairing on their
- * phone, creds.me is still sitting there on disk. Treating that as "has
- * credentials" makes the next reconnect attempt a LOGIN (using an identity
- * WhatsApp never actually approved) instead of a fresh registration —
- * WhatsApp correctly rejects that as unauthorized, which is why a failed
- * pairing attempt was showing up as "❌ Logged out by WhatsApp" on a
- * subsequent reconnect. authState.creds.registered is only ever set to
- * true deep inside Baileys' own handling of a genuine, server-confirmed
- * pairing response — that's the one real signal.
+ * authState.creds.registered is only ever set to true deep inside Baileys'
+ * own handling of a genuine, server-confirmed pairing response — that's
+ * the one real signal.
  */
 function hasCredentials() {
   try {
@@ -69,20 +60,36 @@ function hasCredentials() {
   }
 }
 
+/**
+ * Version fetch — deliberately NOT using Baileys' own fetchLatestBaileysVersion().
+ *
+ * That helper (as of the current Baileys source) fetches Defaults/index.ts
+ * — the raw TypeScript file — and regex-matches a specific line number to
+ * pull the version array out of source code. That's fragile: it breaks
+ * silently (falls back with no visible warning) if upstream ever
+ * reformats that file. FEE-XMD and Toxic-MD both sidestep this entirely by
+ * fetching Defaults/baileys-version.json directly — a small, stable, actual
+ * JSON file meant for exactly this — with an explicit, logged fallback if
+ * the fetch fails for any reason. Copying that approach exactly.
+ */
+async function fetchVersion() {
+  try {
+    const res = await fetch('https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/baileys-version.json');
+    const json = await res.json();
+    if (!Array.isArray(json.version) || json.version.length < 3) throw new Error('malformed version.json');
+    return json.version;
+  } catch (err) {
+    const fallback = [2, 3000, 1015901307];
+    console.log(chalk.yellow(`⚠️  Failed to fetch latest Baileys version (${err.message}), using fallback: ${fallback.join('.')}`));
+    return fallback;
+  }
+}
+
 async function connectToWhatsApp() {
   // ── Reentrancy guard ──────────────────────────────────────────────
   // If a socket is already active or starting up, reuse it instead of
-  // creating a second one. Without this, two near-simultaneous callers
-  // (e.g. the auto-reconnect timer firing at the same moment the /pair
-  // UI requests a fresh code) can each start their own Baileys socket
-  // against the SAME session/ files. Both then race to read/write
-  // creds.json and negotiate with WhatsApp under the same identity,
-  // which corrupts the in-progress handshake — this is what was
-  // producing "Couldn't link device" even though the code looked valid.
-  // This check is synchronous (no `await` before it), so it closes the
-  // race completely: whichever call reaches this line first wins, and
-  // any other call reaching it afterwards sees the status already
-  // flipped and backs off.
+  // creating a second one — avoids two callers racing to read/write
+  // creds.json and negotiate with WhatsApp under the same identity.
   if (state.status === 'connecting') {
     console.log(chalk.yellow('⏳ A connection attempt is already active — reusing it.'));
     return state.sock;
@@ -91,38 +98,58 @@ async function connectToWhatsApp() {
   state.status = 'connecting';
   console.log(chalk.blue('🔄 Connecting to WhatsApp…'));
 
-  const { version }                     = await fetchLatestBaileysVersion();
+  const version                         = await fetchVersion();
   const { state: authState, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
   const silentLogger                    = pino({ level: 'silent' });
 
+  // Full config below matches a known-working reference implementation
+  // field for field (not just the fields that seemed relevant) — after a
+  // few rounds of fixing individual fields and still hitting "Couldn't
+  // link device", the reliable move is parity with something proven to
+  // work end-to-end rather than more isolated guesses.
   const sock = makeWASocket({
     version,
     logger:                         silentLogger,
     printQRInTerminal:              false,
-    // WhatsApp does an EXACT string match on this against a small fixed
-    // table (Chrome/Edge/Firefox/IE/Opera/Safari) to compute the
-    // "companion platform id" sent in the pairing-code registration IQ.
-    // Anything that doesn't match exactly — including something as close
-    // as "Google Chrome" — falls through to an "unrecognized platform"
-    // value, which WhatsApp accepts the code for but then silently
-    // rejects at the final device-link confirmation. That produces
-    // exactly "Couldn't link device" on the phone with zero server-side
-    // error on our end. Must be exactly 'Chrome'.
-    browser:                        Browsers.macOS('Chrome'),
+    browser:                        Browsers.macOS('Chrome'), // exact string match required, see note below
+    syncFullHistory:                false,
+    markOnlineOnConnect:            false,
+    connectTimeoutMs:               60_000,
+    defaultQueryTimeoutMs:          60_000,
+    keepAliveIntervalMs:            25_000,
+    generateHighQualityLinkPreview: true,
+    emitOwnEvents:                  true,
+    fireInitQueries:                true,
+    retryRequestDelayMs:            250,
+    maxMsgRetryCount:                5,
+    userDevicesCache:               new Map(),
+    transactionOpts:                { maxCommitRetries: 3, delayBetweenTriesMs: 500 },
     auth: {
       creds: authState.creds,
       keys:  makeCacheableSignalKeyStore(authState.keys, silentLogger),
     },
-    msgRetryCounterCache:           msgRetryCache,
-    generateHighQualityLinkPreview: true,
-    defaultQueryTimeoutMs:          60_000,
+    // Rewrites legacy buttons/template/list messages into a view-once
+    // wrapper so newer WhatsApp clients still render them. Unrelated to
+    // pairing, but ported for parity since this bot relays arbitrary
+    // message types on behalf of n8n.
+    patchMessageBeforeSending: (message) => {
+      try {
+        if (!message || typeof message !== 'object') return message;
+        const hasLegacyInteractive = !!message.buttonsMessage || !!message.templateMessage || !!message.listMessage;
+        if (!hasLegacyInteractive) return message;
+        if (message.viewOnceMessage || message.ephemeralMessage) return message;
+        return { viewOnceMessage: { message: { messageContextInfo: { deviceListMetadataVersion: 2, deviceListMetadata: {} }, ...message } } };
+      } catch {
+        return message;
+      }
+    },
     getMessage: async (key) => {
       const msg = getMessage(jidNormalizedUser(key.remoteJid), key.id);
       return msg?.message || undefined;
     },
   });
 
-  state.sock = sock;
+  state.sock            = sock;
   state.socketCreatedAt = Date.now();
 
   sock.ev.on('creds.update', saveCreds);
@@ -131,10 +158,7 @@ async function connectToWhatsApp() {
 
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect } = update;
-    // No QR handling — this bot pairs by phone number/code only. If
-    // Baileys ever surfaces `update.qr` (it shouldn't, since a pairing
-    // code is always requested before that would happen — see
-    // ensureConnecting() below) it's simply ignored.
+    // No QR handling — this bot pairs by phone number/code only.
 
     if (connection === 'open') {
       state.status         = 'connected';
@@ -196,34 +220,15 @@ async function connectToWhatsApp() {
 /**
  * ensureConnecting()
  *
- * Called by /pair/code before requesting a pairing code. Guarantees exactly
- * one connection attempt is running and hands back a socket that's actually
- * ready to send a pairing-code request.
- *
- * "Ready" here specifically means: past WhatsApp's Noise Protocol handshake,
- * not just "the socket object exists" or "the raw WebSocket is open". Those
- * two are NOT the same thing — sock.requestPairingCode() sends its request
- * via sendNode(), which only checks that the raw WebSocket is open. It does
- * not check whether the handshake (hello → server response → clientFinish →
- * noise.finishInit(), all internal to Baileys, triggered off the WebSocket's
- * 'open' event) has actually finished. Call it too early and the request
- * gets encoded with an incomplete handshake state: it sends with no
- * client-side error (the socket genuinely is open), but WhatsApp's servers
- * can't decrypt it and silently drop it — no error back, no push
- * notification on the phone, nothing. The code displays fine and just never
- * works. Baileys doesn't expose a public "handshake finished" event, so
- * HANDSHAKE_SETTLE_MS is a deliberate fixed buffer, not a magic number —
- * it's the same workaround used by working pairing-code implementations
- * elsewhere for exactly this reason.
- *
- * - Already connected        → returns immediately.
- * - Genuinely disconnected   → wipes stale session files, starts a fresh
- *                               socket, waits out the full settle time.
- * - Already connecting       → an older socket (e.g. from server startup)
- *                               may already be well past its settle window,
- *                               so this only waits out whatever time is
- *                               actually left — no needless delay on a
- *                               socket that's already handshaken.
+ * Called by /pair/code before requesting a pairing code. Waits out
+ * whatever's left of a fixed handshake-settle window (default 3000ms,
+ * matching the flat delay used before requestPairingCode() in both
+ * reference implementations) before handing the socket back — calling
+ * requestPairingCode() before WhatsApp's Noise handshake actually finishes
+ * sends a request that looks successful client-side but WhatsApp silently
+ * can't decrypt, which is the "code generates, phone never notified"
+ * failure mode. An already-alive socket (e.g. from server startup) that's
+ * past this window isn't delayed further.
  */
 const HANDSHAKE_SETTLE_MS = parseInt(process.env.HANDSHAKE_SETTLE_MS || '3000', 10);
 
@@ -234,8 +239,6 @@ async function ensureConnecting() {
     await fs.emptyDir(SESSION_DIR);
     await connectToWhatsApp();
   } else {
-    // A connection attempt is already in flight — grab its socket as soon
-    // as it exists rather than starting a duplicate.
     for (let i = 0; i < 20; i++) {
       if (state.status === 'connected' || state.sock) break;
       await new Promise(r => setTimeout(r, 200));
@@ -245,8 +248,8 @@ async function ensureConnecting() {
   if (state.status === 'connected') return state.sock;
   if (!state.sock) return state.sock;
 
-  const elapsed  = Date.now() - state.socketCreatedAt;
-  const stillNeeded = HANDSHAKE_SETTLE_MS - elapsed;
+  const elapsed      = Date.now() - state.socketCreatedAt;
+  const stillNeeded  = HANDSHAKE_SETTLE_MS - elapsed;
   if (stillNeeded > 0) {
     console.log(chalk.blue(`⏳ Waiting ${stillNeeded}ms for WhatsApp handshake to settle before requesting a code…`));
     await new Promise(r => setTimeout(r, stillNeeded));
