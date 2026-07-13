@@ -100,7 +100,14 @@ async function connectToWhatsApp() {
 
   const version                         = await fetchVersion();
   const { state: authState, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
-  const silentLogger                    = pino({ level: 'silent' });
+  // TEMPORARY: debug-level logging so we can see WhatsApp's actual raw
+  // protocol responses during the handshake/pairing exchange, instead of
+  // inferring what happened from a generic phone-side error message.
+  // Switch DEBUG_BAILEYS=false (or remove the env var) once this is
+  // diagnosed — debug logs are verbose and will fill up Render's log
+  // volume fast.
+  const debugMode    = process.env.DEBUG_BAILEYS === 'true';
+  const silentLogger = pino({ level: debugMode ? 'debug' : 'silent' });
 
   // Full config below matches a known-working reference implementation
   // field for field (not just the fields that seemed relevant) — after a
