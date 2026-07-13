@@ -32,6 +32,7 @@ const state = {
   status:         'disconnected',
   user:           null,
   reconnectCount: 0,
+  socketCreatedAt: 0,
 };
 
 function getSock()             { return state.sock; }
@@ -105,6 +106,7 @@ async function connectToWhatsApp() {
   });
 
   state.sock = sock;
+  state.socketCreatedAt = Date.now();
 
   sock.ev.on('creds.update', saveCreds);
   bindToSock(sock);
@@ -178,44 +180,61 @@ async function connectToWhatsApp() {
  * ensureConnecting()
  *
  * Called by /pair/code before requesting a pairing code. Guarantees exactly
- * one connection attempt is running and hands back the socket the moment it
- * exists.
+ * one connection attempt is running and hands back a socket that's actually
+ * ready to send a pairing-code request.
  *
- * Deliberately does NOT wait for any "ready" event before returning —
- * sock.requestPairingCode() has to be called before WhatsApp's servers
- * commit that socket to a QR-based flow. Waiting first (e.g. for a QR, back
- * when this bot still supported QR pairing) meant the code was requested
- * too late: it would generate and display fine, but the phone-side
- * confirmation would never land. connectToWhatsApp() returns synchronously
- * right after the socket is constructed — before any server frames have
- * been processed — so the socket handed back here is always "fresh".
+ * "Ready" here specifically means: past WhatsApp's Noise Protocol handshake,
+ * not just "the socket object exists" or "the raw WebSocket is open". Those
+ * two are NOT the same thing — sock.requestPairingCode() sends its request
+ * via sendNode(), which only checks that the raw WebSocket is open. It does
+ * not check whether the handshake (hello → server response → clientFinish →
+ * noise.finishInit(), all internal to Baileys, triggered off the WebSocket's
+ * 'open' event) has actually finished. Call it too early and the request
+ * gets encoded with an incomplete handshake state: it sends with no
+ * client-side error (the socket genuinely is open), but WhatsApp's servers
+ * can't decrypt it and silently drop it — no error back, no push
+ * notification on the phone, nothing. The code displays fine and just never
+ * works. Baileys doesn't expose a public "handshake finished" event, so
+ * HANDSHAKE_SETTLE_MS is a deliberate fixed buffer, not a magic number —
+ * it's the same workaround used by working pairing-code implementations
+ * elsewhere for exactly this reason.
  *
- * - Already connected      → returns immediately.
- * - Already connecting     → waits briefly for that existing attempt's
- *                             socket instance rather than starting a
- *                             duplicate.
- * - Genuinely disconnected → wipes stale session files (safe, since
- *                             nothing is using them) and starts fresh.
- *
- * This is the single entry point pair.js uses so two route handlers (or two
- * browser tabs) can never independently decide to wipe the session
- * directory and start competing sockets.
+ * - Already connected        → returns immediately.
+ * - Genuinely disconnected   → wipes stale session files, starts a fresh
+ *                               socket, waits out the full settle time.
+ * - Already connecting       → an older socket (e.g. from server startup)
+ *                               may already be well past its settle window,
+ *                               so this only waits out whatever time is
+ *                               actually left — no needless delay on a
+ *                               socket that's already handshaken.
  */
+const HANDSHAKE_SETTLE_MS = parseInt(process.env.HANDSHAKE_SETTLE_MS || '3000', 10);
+
 async function ensureConnecting() {
   if (state.status === 'connected') return state.sock;
 
   if (state.status === 'disconnected') {
     await fs.emptyDir(SESSION_DIR);
     await connectToWhatsApp();
-    return state.sock;
+  } else {
+    // A connection attempt is already in flight — grab its socket as soon
+    // as it exists rather than starting a duplicate.
+    for (let i = 0; i < 20; i++) {
+      if (state.status === 'connected' || state.sock) break;
+      await new Promise(r => setTimeout(r, 200));
+    }
   }
 
-  // A connection attempt is already in flight — grab its socket as soon
-  // as it exists rather than waiting on any connection.update event.
-  for (let i = 0; i < 20; i++) {
-    if (state.status === 'connected' || state.sock) return state.sock;
-    await new Promise(r => setTimeout(r, 200));
+  if (state.status === 'connected') return state.sock;
+  if (!state.sock) return state.sock;
+
+  const elapsed  = Date.now() - state.socketCreatedAt;
+  const stillNeeded = HANDSHAKE_SETTLE_MS - elapsed;
+  if (stillNeeded > 0) {
+    console.log(chalk.blue(`⏳ Waiting ${stillNeeded}ms for WhatsApp handshake to settle before requesting a code…`));
+    await new Promise(r => setTimeout(r, stillNeeded));
   }
+
   return state.sock;
 }
 
