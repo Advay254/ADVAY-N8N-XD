@@ -33,11 +33,14 @@ router.post('/code', authMiddleware, async (req, res) => {
     if (!sock) return res.status(503).json({ success: false, error: 'Socket not ready. Wait 5 seconds and retry.' });
     if (sock.authState?.creds?.registered) return res.status(400).json({ success: false, error: 'Already registered. Use GET /pair/session.' });
 
+    console.log(`📤 Requesting pairing code for ${phone} at ${new Date().toISOString()}`);
     const raw  = await sock.requestPairingCode(phone);
     const code = String(raw).toUpperCase().replace(/[^A-Z0-9]/g, '').match(/.{1,4}/g)?.join('-') || String(raw);
+    console.log(`📥 Code returned: ${code}`);
 
     return res.json({ success: true, code, phone });
   } catch (e) {
+    console.log('❌ requestPairingCode threw:', e);
     const msg = e.message || String(e);
     if (msg.includes('rate') || msg.includes('429')) return res.status(429).json({ success: false, error: 'Rate limited. Wait 60 seconds.' });
     return res.status(500).json({ success: false, error: msg });
