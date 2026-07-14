@@ -123,6 +123,15 @@ async function connectToWhatsApp() {
     markOnlineOnConnect:            false,
     connectTimeoutMs:               60_000,
     defaultQueryTimeoutMs:          60_000,
+    // Baileys starts an internal ref-refresh cycle (first ref lives 60s,
+    // every one after only 20s) the moment the socket registers —
+    // regardless of whether pairing is by QR or by code. Once the refs
+    // run out it kills the connection with "QR refs attempts ended",
+    // even mid-pairing. Default total runway is under 2 minutes from
+    // connect, which isn't enough time for a real person to load the
+    // page, type their number, unlock their phone, and enter the code.
+    // This extends every ref's lifetime so the connection survives that.
+    qrTimeout:                      10 * 60_000,
     keepAliveIntervalMs:            25_000,
     generateHighQualityLinkPreview: true,
     emitOwnEvents:                  true,
