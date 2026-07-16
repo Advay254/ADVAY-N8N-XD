@@ -8,7 +8,6 @@ const { checkConnection }  = require('../middleware');
 const { waSendGate }       = require('../rateLimiter');
 const { normalizeJid }     = require('../utils');
 const { getMessage }       = require('../store');
-const { logMessage }       = require('../db/chatLog'); // [PATCH] no-op when DATABASE_URL unset
 
 const MAX_BYTES = setting.MAX_MEDIA_MB * 1024 * 1024;
 const upload    = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_BYTES, files: 1 } });
@@ -21,7 +20,6 @@ router.post('/text', checkConnection, waSendGate, async (req, res) => {
     if (!to || !text) return res.status(400).json({ success: false, error: '`to` and `text` are required.' });
     const jid    = normalizeJid(to);
     const result = await getSock().sendMessage(jid, { text: String(text) }, quoted(jid, quotedMessageId));
-    logMessage({ chatId: jid, messageId: result.key.id, fromMe: true, role: 'assistant', content: String(text), messageType: 'text' }).catch(() => null); // [PATCH]
     res.json({ success: true, messageId: result.key.id });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
@@ -37,7 +35,6 @@ router.post('/image', checkConnection, upload.single('file'), waSendGate, async 
       ? { image: req.file.buffer, caption, viewOnce: isViewOnce }
       : { image: { url }, caption, viewOnce: isViewOnce };
     const result  = await getSock().sendMessage(jid, content, quoted(jid, quotedMessageId));
-    logMessage({ chatId: jid, messageId: result.key.id, fromMe: true, role: 'assistant', content: caption, messageType: 'image' }).catch(() => null); // [PATCH]
     res.json({ success: true, messageId: result.key.id });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
@@ -53,7 +50,6 @@ router.post('/video', checkConnection, upload.single('file'), waSendGate, async 
       ? { video: req.file.buffer, caption, viewOnce: isViewOnce }
       : { video: { url }, caption, viewOnce: isViewOnce };
     const result  = await getSock().sendMessage(jid, content, quoted(jid, quotedMessageId));
-    logMessage({ chatId: jid, messageId: result.key.id, fromMe: true, role: 'assistant', content: caption, messageType: 'video' }).catch(() => null); // [PATCH]
     res.json({ success: true, messageId: result.key.id });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
@@ -69,7 +65,6 @@ router.post('/audio', checkConnection, upload.single('file'), waSendGate, async 
       ? { audio: req.file.buffer, mimetype: req.file.mimetype || 'audio/mp4', ptt: isPtt }
       : { audio: { url }, ptt: isPtt };
     const result = await getSock().sendMessage(jid, content, quoted(jid, quotedMessageId));
-    logMessage({ chatId: jid, messageId: result.key.id, fromMe: true, role: 'assistant', content: null, messageType: 'audio' }).catch(() => null); // [PATCH]
     res.json({ success: true, messageId: result.key.id });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
@@ -84,7 +79,6 @@ router.post('/document', checkConnection, upload.single('file'), waSendGate, asy
       ? { document: req.file.buffer, fileName: filename || req.file.originalname || 'file', mimetype: req.file.mimetype || mimetype || 'application/octet-stream', caption }
       : { document: { url }, fileName: filename || 'file', mimetype: mimetype || 'application/octet-stream', caption };
     const result = await getSock().sendMessage(jid, content, quoted(jid, quotedMessageId));
-    logMessage({ chatId: jid, messageId: result.key.id, fromMe: true, role: 'assistant', content: caption || filename || null, messageType: 'document' }).catch(() => null); // [PATCH]
     res.json({ success: true, messageId: result.key.id });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
