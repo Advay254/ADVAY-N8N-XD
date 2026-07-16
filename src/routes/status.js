@@ -49,6 +49,16 @@ router.post('/react', checkConnection, async (req, res) => {
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
+router.post('/view', checkConnection, async (req, res) => { // [PATCH]
+  try {
+    const { messageId, participant } = req.body;
+    if (!messageId || !participant)
+      return res.status(400).json({ success: false, error: '`messageId` and `participant` are required.' });
+    await getSock().readMessages([{ remoteJid: STATUS_JID, id: messageId, fromMe: false, participant: normalizeJid(participant) }]);
+    res.json({ success: true });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
 router.post('/like', checkConnection, async (req, res) => {
   try {
     const { statusOwnerJid, messageId } = req.body;

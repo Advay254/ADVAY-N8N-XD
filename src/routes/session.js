@@ -9,6 +9,7 @@ const { getConnectionStatus } = require('../connection');
 const { authMiddleware }      = require('../middleware');
 const { saveStore }           = require('../store');
 const { formatUptime }        = require('../utils');
+const { pool, isDbEnabled }   = require('../db/pool'); // [PATCH]
 
 const START_TIME  = Date.now();
 const SESSION_DIR = path.join(__dirname, '../../session');
@@ -40,7 +41,11 @@ router.post('/session/logout', authMiddleware, async (req, res) => {
     const { getSock } = require('../connection');
     const sock = getSock();
     if (sock) await sock.logout().catch(() => null);
-    await fs.emptyDir(SESSION_DIR);
+    if (isDbEnabled()) {                          // [PATCH]
+      await pool.query('DELETE FROM wa_auth_state');
+    } else {
+      await fs.emptyDir(SESSION_DIR);
+    }
     res.json({ success: true, message: 'Logged out. Session cleared. Restart to reconnect.' });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
