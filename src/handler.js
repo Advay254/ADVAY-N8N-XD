@@ -4,7 +4,13 @@ const { jidNormalizedUser } = require('@whiskeysockets/baileys');
 const { sendWebhook }       = require('./webhook');
 const { storeMessage }      = require('./store');
 const { downloadMedia }     = require('./media');
+const { logMessage }        = require('./db/chatLog'); // [PATCH] no-op when DATABASE_URL unset
 const setting               = require('../setting');
+
+// [PATCH] Baileys WAMessageStatus ack levels, mapped to the same terms
+// WhatsApp's own UI uses: single grey tick (sent), double grey (delivered),
+// double blue (read), and the voice-note/view-once-specific "played".
+const ACK_STATUS_MAP = { 2: 'sent', 3: 'delivered', 4: 'read', 5: 'played' };
 
 function handleEvents(sock) {
 
@@ -28,6 +34,10 @@ function handleEvents(sock) {
         continue;
       }
       const payload = await buildMessagePayload(message, msgContent, jid);
+      logMessage({                                                     // [PATCH]
+        chatId: jid, messageId: payload.messageId, fromMe: payload.fromMe,
+        role: payload.fromMe ? 'assistant' : 'user', content: payload.text, messageType: payload.type,
+      }).catch(() => null);
       await sendWebhook('message.received', payload).catch(() => null);
     }
   });
@@ -42,6 +52,14 @@ function handleEvents(sock) {
       if (edited) {
         const newText = edited.conversation || edited.extendedTextMessage?.text || '';
         await sendWebhook('message.edited', { chatId: key.remoteJid, messageId: key.id, newText, fromMe: key.fromMe }).catch(() => null);
+      }
+      // [PATCH] Real delivery/read tracking — previously "success: true" from
+      // /send/* only meant Baileys accepted the send, not that it arrived.
+      if (typeof update.status === 'number') {
+        const status = ACK_STATUS_MAP[update.status];
+        if (status) {
+          await sendWebhook('message.status', { chatId: key.remoteJid, messageId: key.id, status }).catch(() => null);
+        }
       }
     }
   });

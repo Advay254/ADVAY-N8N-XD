@@ -17,6 +17,8 @@ const chalk     = require('chalk');
 const { handleEvents }           = require('./handler');
 const { bindToSock, getMessage } = require('./store');
 const setting                    = require('../setting');
+const { pool, isDbEnabled }      = require('./db/pool');        // [PATCH]
+const { usePostgresAuthState }   = require('./db/authState');   // [PATCH]
 
 const SESSION_DIR   = path.join(__dirname, '../session');
 const CREDS_PATH    = path.join(SESSION_DIR, 'creds.json');
@@ -50,7 +52,18 @@ function getConnectionStatus() { return { status: state.status, user: state.user
  * own handling of a genuine, server-confirmed pairing response — that's
  * the one real signal.
  */
-function hasCredentials() {
+async function hasCredentials() {
+  // [PATCH] DB-backed check — mirrors the exact same registered:true signal,
+  // just read from wa_auth_state instead of creds.json.
+  if (isDbEnabled()) {
+    try {
+      const res = await pool.query('SELECT value FROM wa_auth_state WHERE key = $1', ['creds']);
+      if (!res.rows.length) return false;
+      return res.rows[0].value?.registered === true;
+    } catch {
+      return false;
+    }
+  }
   try {
     if (!fs.existsSync(CREDS_PATH)) return false;
     const creds = JSON.parse(fs.readFileSync(CREDS_PATH, 'utf8'));
@@ -99,7 +112,9 @@ async function connectToWhatsApp() {
   console.log(chalk.blue('🔄 Connecting to WhatsApp…'));
 
   const version                         = await fetchVersion();
-  const { state: authState, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
+  const { state: authState, saveCreds } = isDbEnabled()               // [PATCH]
+    ? await usePostgresAuthState(pool)
+    : await useMultiFileAuthState(SESSION_DIR);
   // TEMPORARY: debug-level logging so we can see WhatsApp's actual raw
   // protocol responses during the handshake/pairing exchange, instead of
   // inferring what happened from a generic phone-side error message.
@@ -195,7 +210,7 @@ async function connectToWhatsApp() {
       const loggedOut = code === DisconnectReason.loggedOut || code === 401;
 
       if (loggedOut) {
-        if (!hasCredentials()) {
+        if (!(await hasCredentials())) {
           console.log(chalk.yellow('⚠️  WhatsApp rejected connection (not yet paired).'));
           console.log(chalk.cyan(`   Open ${setting.BASE_URL}/pair to start a fresh session.`));
         } else {
@@ -206,7 +221,7 @@ async function connectToWhatsApp() {
 
       // Never auto-reconnect before pairing is complete.
       // Repeated unauthenticated connections trigger WA 401 bans.
-      if (!hasCredentials()) {
+      if (!(await hasCredentials())) {
         console.log(chalk.yellow('⚠️  Connection dropped before pairing was completed.'));
         console.log(chalk.cyan(`   Open ${setting.BASE_URL}/pair and click "Generate code" to try again.`));
         return;
@@ -252,7 +267,11 @@ async function ensureConnecting() {
   if (state.status === 'connected') return state.sock;
 
   if (state.status === 'disconnected') {
-    await fs.emptyDir(SESSION_DIR);
+    if (isDbEnabled()) {                          // [PATCH]
+      await pool.query('DELETE FROM wa_auth_state');
+    } else {
+      await fs.emptyDir(SESSION_DIR);
+    }
     await connectToWhatsApp();
   } else {
     for (let i = 0; i < 20; i++) {
