@@ -4,7 +4,6 @@ const { jidNormalizedUser } = require('@whiskeysockets/baileys');
 const { sendWebhook }       = require('./webhook');
 const { storeMessage }      = require('./store');
 const { downloadMedia }     = require('./media');
-const { logMessage }        = require('./db/chatLog'); // [PATCH] no-op when DATABASE_URL unset
 const setting               = require('../setting');
 
 // [PATCH] Baileys WAMessageStatus ack levels, mapped to the same terms
@@ -34,10 +33,6 @@ function handleEvents(sock) {
         continue;
       }
       const payload = await buildMessagePayload(message, msgContent, jid);
-      logMessage({                                                     // [PATCH]
-        chatId: jid, messageId: payload.messageId, fromMe: payload.fromMe,
-        role: payload.fromMe ? 'assistant' : 'user', content: payload.text, messageType: payload.type,
-      }).catch(() => null);
       await sendWebhook('message.received', payload).catch(() => null);
     }
   });
