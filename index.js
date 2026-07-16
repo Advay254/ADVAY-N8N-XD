@@ -7,6 +7,7 @@ const fs      = require('fs-extra');
 const chalk   = require('chalk');
 const express = require('express');
 const setting = require('./setting');
+const { pool, initDb, isDbEnabled } = require('./src/db/pool'); // [PATCH]
 
 const SESSION_DIR = path.join(__dirname, 'session');
 const CREDS_PATH  = path.join(SESSION_DIR, 'creds.json');
@@ -21,6 +22,42 @@ fs.ensureDirSync(DATA_DIR);
 // Accepts any prefix format:
 //   starcore~<base64>  advix~<base64>  or bare base64
 async function seedSession() {
+  // [PATCH] DB-backed seeding path — only taken when DATABASE_URL is set.
+  // Mirrors the exact same skip/seed/pairing-mode logic as the file-based
+  // path below, just against wa_auth_state instead of creds.json.
+  if (isDbEnabled()) {
+    const existing = await pool.query('SELECT 1 FROM wa_auth_state WHERE key = $1', ['creds']);
+    if (existing.rows.length) {
+      console.log(chalk.blue('ℹ️  Postgres session already present — skipping seed.'));
+      return;
+    }
+
+    if (!setting.SESSION_ID) {
+      console.log(chalk.yellow('⚠️  No SESSION_ID set — running in pairing mode.'));
+      console.log(chalk.cyan(`   Open ${setting.BASE_URL}/pair in your browser to link your number.`));
+      return;
+    }
+
+    try {
+      const base64    = setting.SESSION_ID.includes('~')
+        ? setting.SESSION_ID.split('~').slice(1).join('~')
+        : setting.SESSION_ID;
+      const credsJson = Buffer.from(base64, 'base64').toString('utf8');
+      const creds     = JSON.parse(credsJson); // validate + parse
+      await pool.query(
+        `INSERT INTO wa_auth_state (key, value, updated_at) VALUES ($1, $2, now())
+         ON CONFLICT (key) DO NOTHING`,
+        ['creds', creds],
+      );
+      console.log(chalk.green('✅ Session seeded into Postgres from SESSION_ID.'));
+    } catch (err) {
+      console.error(chalk.red('❌ Failed to decode SESSION_ID:'), err.message);
+      process.exit(1);
+    }
+    return;
+  }
+
+  // ── Original file-based path — unchanged, used whenever DATABASE_URL is unset ──
   if (fs.existsSync(CREDS_PATH)) {
     console.log(chalk.blue('ℹ️  Session file exists — skipping seed.'));
     return;
@@ -80,6 +117,7 @@ function buildApp() {
 
 // ─── Main ────────────────────────────────────────────────────────────
 async function main() {
+  await initDb();      // [PATCH] no-op when DATABASE_URL is unset
   await seedSession();
 
   const app  = buildApp();

@@ -1,6 +1,10 @@
 require('dotenv').config();
 
 const setting = {
+  // [PATCH] Optional Postgres persistence — leave DATABASE_URL unset to run
+  // exactly as before (file-based session, no chat memory).
+  DATABASE_URL:                     process.env.DATABASE_URL || '',
+  DATABASE_SSL_REJECT_UNAUTHORIZED: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'true',
   SESSION_ID:            process.env.SESSION_ID            || '',
   OWNER_NUMBER:          process.env.OWNER_NUMBER          || '',
   WEBHOOK_URL:           process.env.WEBHOOK_URL           || '',
