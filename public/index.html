@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+<title>ADVIX-MD — WhatsApp ↔ n8n Gateway</title>
+<meta name="description" content="A self-hosted WhatsApp to n8n HTTP gateway. One number, one endpoint, total automation."/>
+<link rel="stylesheet" href="/assets/css/theme.css"/>
+<style>
+  /* ── Splash ── */
+  #splash{
+    position:fixed; inset:0; z-index:200; background:var(--ink);
+    display:flex; align-items:center; justify-content:center; flex-direction:column; gap:18px;
+    transition:opacity .5s ease, visibility .5s ease;
+  }
+  #splash.gone{ opacity:0; visibility:hidden; pointer-events:none; }
+  .splash-mark{
+    font-family:var(--f-display); font-weight:800; font-size:clamp(40px,10vw,72px);
+    letter-spacing:.12em; color:var(--paper); position:relative;
+    clip-path:inset(0 100% 0 0); animation:reveal 1.1s cubic-bezier(.4,0,.2,1) .2s forwards;
+  }
+  .splash-mark::after{ content:''; position:absolute; left:0; bottom:-10px; height:2px; width:100%;
+    background:var(--signal); transform:scaleX(0); transform-origin:left; animation:bar 1.1s cubic-bezier(.4,0,.2,1) .2s forwards; }
+  @keyframes reveal{ to{ clip-path:inset(0 0 0 0); } }
+  @keyframes bar{ to{ transform:scaleX(1); } }
+  .splash-tag{
+    font-family:var(--f-mono); font-size:12px; letter-spacing:.2em; text-transform:uppercase;
+    color:var(--mute); opacity:0; animation:fadein .6s ease 1.1s forwards;
+  }
+  @keyframes fadein{ to{ opacity:1; } }
+  @media (prefers-reduced-motion: reduce){
+    .splash-mark{ clip-path:none; animation:none; }
+    .splash-mark::after{ transform:scaleX(1); animation:none; }
+    .splash-tag{ opacity:1; animation:none; }
+  }
+
+  /* ── Nav ── */
+  .nav{ position:sticky; top:0; z-index:50; background:rgba(10,12,15,.85); backdrop-filter:blur(10px);
+    border-bottom:1px solid var(--line); }
+  .nav-inner{ display:flex; align-items:center; justify-content:space-between; height:68px; }
+  .brand{ display:flex; align-items:center; gap:10px; }
+  .brand-mark{ width:34px; height:34px; border-radius:9px; background:var(--signal-dim); border:1px solid var(--signal-line);
+    display:flex; align-items:center; justify-content:center; color:var(--signal); }
+  .brand-name{ font-family:var(--f-display); font-size:15px; letter-spacing:.08em; font-weight:700; }
+  .nav-links{ display:flex; align-items:center; gap:28px; }
+  .nav-links a{ font-size:14px; font-weight:600; color:var(--mute); transition:color .15s; }
+  .nav-links a:hover{ color:var(--paper); }
+  .nav-cta{ display:flex; align-items:center; gap:14px; }
+  .menu-btn{ width:40px; height:40px; display:flex; align-items:center; justify-content:center;
+    border-radius:var(--radius-sm); border:1px solid var(--line); background:transparent; color:var(--paper); cursor:pointer; }
+
+  /* mobile slide-in panel */
+  .panel-scrim{ position:fixed; inset:0; background:rgba(0,0,0,.6); opacity:0; visibility:hidden;
+    transition:opacity .2s; z-index:90; }
+  .panel-scrim.show{ opacity:1; visibility:visible; }
+  .panel{ position:fixed; top:0; right:0; bottom:0; width:min(320px,84vw); background:var(--surface);
+    border-left:1px solid var(--line); z-index:100; transform:translateX(100%); transition:transform .25s ease;
+    display:flex; flex-direction:column; padding:20px; gap:6px; }
+  .panel.show{ transform:translateX(0); }
+  .panel-head{ display:flex; align-items:center; justify-content:space-between; margin-bottom:18px; }
+  .panel a{ display:flex; align-items:center; gap:12px; padding:13px 12px; border-radius:var(--radius-sm); font-weight:600; color:var(--paper); }
+  .panel a:hover{ background:var(--surface-2); }
+  .panel a.primary{ background:var(--signal-dim); color:var(--signal); border:1px solid var(--signal-line); }
+  .panel-foot{ margin-top:auto; font-family:var(--f-mono); font-size:11px; color:var(--mute-2); padding:12px; }
+
+  /* ── Hero ── */
+  .hero{ padding:88px 0 64px; }
+  .hero-grid{ display:grid; gap:48px; align-items:center; }
+  @media(min-width:920px){ .hero-grid{ grid-template-columns:1.05fr .95fr; } }
+  .hero h1{ font-size:clamp(34px,5.4vw,54px); line-height:1.08; margin:16px 0 18px; }
+  .hero h1 .accent{ color:var(--signal); }
+  .hero p.lead{ font-size:17px; max-width:46ch; }
+  .hero-actions{ display:flex; flex-wrap:wrap; gap:12px; margin-top:28px; }
+
+  /* signature mechanism diagram */
+  .mech{ position:relative; height:280px; display:flex; align-items:center; justify-content:center; }
+  .mech-row{ display:flex; align-items:center; gap:10px; width:100%; }
+  .mech-node{ flex:1; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius);
+    padding:16px; display:flex; flex-direction:column; gap:8px; min-height:120px; }
+  .mech-node .lbl{ font-family:var(--f-mono); font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--mute-2); }
+  .mech-node .chip{ display:flex; align-items:center; gap:8px; color:var(--paper); font-weight:700; font-size:13px; }
+  .mech-node .chip .ic{ color:var(--signal); }
+  .mech-bubble{ background:var(--ink-2); border-radius:10px; padding:8px 10px; font-size:12px; color:var(--mute); }
+  .mech-json{ font-family:var(--f-mono); font-size:10.5px; color:var(--signal); background:var(--ink-2); border-radius:8px; padding:8px 10px; line-height:1.5; }
+  .mech-arrow{ width:22px; color:var(--mute-2); flex-shrink:0; }
+  .mech-dot{ position:absolute; width:8px; height:8px; border-radius:50%; background:var(--signal); box-shadow:0 0 10px var(--signal);
+    top:50%; left:0; animation:travel 3.2s linear infinite; }
+  @keyframes travel{ 0%{ left:2%; opacity:0 } 8%{ opacity:1 } 46%{ left:48%; opacity:1 } 50%{opacity:0} 52%{ left:52%; opacity:1 } 92%{ left:96%; opacity:1 } 100%{ left:98%; opacity:0 } }
+  @media(max-width:640px){ .mech-row{ flex-direction:column; } .mech-arrow{ transform:rotate(90deg); } .mech-dot{ display:none; } }
+
+  /* ── sections ── */
+  section{ padding:64px 0; }
+  .section-head{ max-width:60ch; margin-bottom:40px; }
+  .section-head h2{ font-size:clamp(24px,3.4vw,32px); margin-top:12px; }
+
+  .steps{ display:grid; gap:20px; }
+  @media(min-width:820px){ .steps{ grid-template-columns:repeat(3,1fr); } }
+  .step-card{ padding:26px; position:relative; }
+  .step-num{ font-family:var(--f-mono); font-size:34px; font-weight:700; color:var(--line); line-height:1; }
+  .step-card h3{ font-size:16px; margin:14px 0 8px; }
+  .step-card p{ font-size:14px; }
+
+  .grid-cards{ display:grid; gap:16px; }
+  @media(min-width:640px){ .grid-cards{ grid-template-columns:repeat(2,1fr); } }
+  @media(min-width:1024px){ .grid-cards{ grid-template-columns:repeat(4,1fr); } }
+  .feat-card{ padding:22px; }
+  .feat-ic{ width:38px; height:38px; border-radius:10px; background:var(--signal-dim); border:1px solid var(--signal-line);
+    display:flex; align-items:center; justify-content:center; color:var(--signal); margin-bottom:16px; }
+  .feat-card h3{ font-size:15px; margin-bottom:6px; }
+  .feat-card p{ font-size:13px; }
+
+  .stack-strip{ display:flex; flex-wrap:wrap; gap:10px; }
+  .stack-chip{ display:flex; align-items:center; gap:8px; padding:9px 14px; border-radius:100px; border:1px solid var(--line);
+    font-family:var(--f-mono); font-size:12px; color:var(--mute); }
+  .stack-chip .ic{ color:var(--signal); }
+
+  footer{ border-top:1px solid var(--line); padding:32px 0; }
+  .foot-row{ display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; }
+  .foot-status{ display:flex; align-items:center; gap:8px; font-family:var(--f-mono); font-size:12px; color:var(--mute); }
+  .foot-links{ display:flex; gap:20px; font-size:13px; color:var(--mute); }
+  .foot-links a:hover{ color:var(--paper); }
+</style>
+</head>
+<body>
+
+<div id="splash">
+  <div class="splash-mark display">ADVIX-MD</div>
+  <div class="splash-tag">WhatsApp&nbsp;→&nbsp;Webhook&nbsp;→&nbsp;n8n</div>
+</div>
+
+<nav class="nav">
+  <div class="container nav-inner">
+    <div class="brand">
+      <div class="brand-mark"><i data-icon="link"></i></div>
+      <span class="brand-name display">ADVIX-MD</span>
+    </div>
+    <div class="nav-links hide-mobile">
+      <a href="#how">How it works</a>
+      <a href="#features">Capabilities</a>
+      <a href="#status">Status</a>
+    </div>
+    <div class="nav-cta">
+      <a href="/login" class="btn btn-signal btn-sm hide-mobile">Admin Login</a>
+      <button class="menu-btn hide-desktop" id="menuBtn" aria-label="Open menu"><i data-icon="menu"></i></button>
+    </div>
+  </div>
+</nav>
+
+<div class="panel-scrim" id="scrim"></div>
+<div class="panel" id="panel">
+  <div class="panel-head">
+    <span class="brand-name display">MENU</span>
+    <button class="menu-btn" id="closeBtn" aria-label="Close menu"><i data-icon="close"></i></button>
+  </div>
+  <a href="/"><i data-icon="grid" data-cls="hide-mobile"></i>Home</a>
+  <a href="#how"><i data-icon="activity"></i>How it works</a>
+  <a href="#features"><i data-icon="message"></i>Capabilities</a>
+  <a href="#status"><i data-icon="pulse"></i>System status</a>
+  <a href="/login" class="primary"><i data-icon="lock"></i>Admin login</a>
+  <div class="panel-foot mono">Owner-only area beyond this point.</div>
+</div>
+
+<main>
+  <section class="hero">
+    <div class="container hero-grid">
+      <div>
+        <div class="eyebrow">SELF-HOSTED GATEWAY</div>
+        <h1>One WhatsApp number.<br/><span class="accent">One automation endpoint.</span></h1>
+        <p class="lead">ADVIX-MD bridges a real WhatsApp number to n8n over plain HTTP — every message becomes a webhook,
+          every action is a REST call. No paid API tier, no third-party middleman.</p>
+        <div class="hero-actions">
+          <a href="#how" class="btn btn-ghost">See how it works<i data-icon="arrowRight"></i></a>
+        </div>
+      </div>
+
+      <div class="mech reveal">
+        <div class="mech-dot"></div>
+        <div class="mech-row">
+          <div class="mech-node">
+            <div class="lbl">WhatsApp</div>
+            <div class="chip"><i data-icon="message" class="ic"></i>Inbound message</div>
+            <div class="mech-bubble">"Any update on my order?"</div>
+          </div>
+          <i class="mech-arrow" data-icon="arrowRight"></i>
+          <div class="mech-node">
+            <div class="lbl">Webhook</div>
+            <div class="chip"><i data-icon="link" class="ic"></i>POST payload</div>
+            <div class="mech-json">{ "event": "message.received",<br/>&nbsp;&nbsp;"chatId": "...",<br/>&nbsp;&nbsp;"text": "..." }</div>
+          </div>
+          <i class="mech-arrow" data-icon="arrowRight"></i>
+          <div class="mech-node">
+            <div class="lbl">n8n</div>
+            <div class="chip"><i data-icon="activity" class="ic"></i>Workflow runs</div>
+            <div class="mech-bubble">Reply sent back via REST call.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="container">
+      <div class="section-head">
+        <div class="eyebrow">SEQUENCE</div>
+        <h2>How it works</h2>
+      </div>
+      <div class="steps">
+        <div class="card step-card reveal"><div class="step-num mono">01</div><h3>Message arrives</h3><p>Any WhatsApp event — text, media, a reaction, a status update — is caught the moment it happens.</p></div>
+        <div class="card step-card reveal"><div class="step-num mono">02</div><h3>Webhook fires</h3><p>A structured JSON payload is POSTed straight to your n8n webhook, no polling required.</p></div>
+        <div class="card step-card reveal"><div class="step-num mono">03</div><h3>n8n responds</h3><p>Your workflow decides what happens next, then calls back over REST to send, react, or manage the chat.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="container">
+      <div class="section-head">
+        <div class="eyebrow">CAPABILITIES</div>
+        <h2>Everything a real conversation needs</h2>
+      </div>
+      <div class="grid-cards">
+        <div class="card feat-card reveal"><div class="feat-ic"><i data-icon="image"></i></div><h3>Full media support</h3><p>Text, image, video, voice notes, documents — including disappearing view-once media.</p></div>
+        <div class="card feat-card reveal"><div class="feat-ic"><i data-icon="pulse"></i></div><h3>Real delivery tracking</h3><p>Sent, delivered, read, played — pushed live, not just "accepted."</p></div>
+        <div class="card feat-card reveal"><div class="feat-ic"><i data-icon="camera"></i></div><h3>Stories</h3><p>View, like, react to, and post your own status updates.</p></div>
+        <div class="card feat-card reveal"><div class="feat-ic"><i data-icon="database"></i></div><h3>Session persistence</h3><p>Optional Postgres-backed session — survives restarts, redeploys, rebuilds.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="status">
+    <div class="container">
+      <div class="section-head">
+        <div class="eyebrow">RUNTIME</div>
+        <h2>Built on</h2>
+      </div>
+      <div class="stack-strip">
+        <div class="stack-chip"><i data-icon="smartphone" class="ic"></i>Baileys</div>
+        <div class="stack-chip"><i data-icon="link" class="ic"></i>Express</div>
+        <div class="stack-chip"><i data-icon="activity" class="ic"></i>n8n</div>
+        <div class="stack-chip"><i data-icon="database" class="ic"></i>PostgreSQL (optional)</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="container foot-row">
+    <div class="foot-status">
+      <span class="dot" id="healthDot"></span>
+      <span id="healthTxt">Checking system status…</span>
+    </div>
+    <div class="foot-links">
+      <a href="/login">Admin login</a>
+    </div>
+  </div>
+</footer>
+
+<script src="/assets/js/icons.js"></script>
+<script>
+  // ── Splash: only once per browser session ──
+  (function(){
+    const splash = document.getElementById('splash');
+    const already = sessionStorage.getItem('advix_splash_shown');
+    if (already) { splash.classList.add('gone'); return; }
+    sessionStorage.setItem('advix_splash_shown', '1');
+    setTimeout(()=> splash.classList.add('gone'), 3000);
+  })();
+
+  // ── Hamburger panel ──
+  const menuBtn = document.getElementById('menuBtn');
+  const closeBtn = document.getElementById('closeBtn');
+  const panel = document.getElementById('panel');
+  const scrim = document.getElementById('scrim');
+  function openPanel(){ panel.classList.add('show'); scrim.classList.add('show'); }
+  function closePanel(){ panel.classList.remove('show'); scrim.classList.remove('show'); }
+  menuBtn.addEventListener('click', openPanel);
+  closeBtn.addEventListener('click', closePanel);
+  scrim.addEventListener('click', closePanel);
+
+  // ── Scroll reveal ──
+  const revealEls = document.querySelectorAll('.reveal');
+  const io = new IntersectionObserver(entries=>{
+    entries.forEach(e=>{ if(e.isIntersecting){ e.target.classList.add('in'); io.unobserve(e.target); } });
+  }, { threshold:.15 });
+  revealEls.forEach(el=> io.observe(el));
+
+  // ── Public health check (no auth needed — /health is public) ──
+  (async function(){
+    const dot = document.getElementById('healthDot');
+    const txt = document.getElementById('healthTxt');
+    try{
+      const r = await fetch('/health');
+      const d = await r.json();
+      if(d.status === 'connected'){ dot.className='dot on'; txt.textContent='Bot online — connected'; }
+      else if(d.status === 'connecting'){ dot.className='dot busy'; txt.textContent='Bot online — connecting'; }
+      else { dot.className='dot off'; txt.textContent='Bot online — WhatsApp disconnected'; }
+    }catch{ document.getElementById('healthDot').className='dot off'; txt.textContent='Cannot reach server'; }
+  })();
+</script>
+</body>
+</html>
