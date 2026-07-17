@@ -2,7 +2,7 @@
 
 const router  = require('express').Router();
 const crypto  = require('crypto');
-const setting = require('../setting');
+const setting = require('../../setting');
 const {
   setAdminCookie, clearAdminCookie, hasValidAdminSession,
   loginRateLimit, recordLoginFailure, recordLoginSuccess, MAX_ATTEMPTS,
