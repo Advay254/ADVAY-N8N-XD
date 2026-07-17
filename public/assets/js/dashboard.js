@@ -132,7 +132,7 @@ document.getElementById('pairGenBtn').addEventListener('click', (e) => withLoadi
   const errEl = document.getElementById('pairErr1');
   errEl.style.display = 'none';
   if (!phone || phone.length < 7) {
-    errEl.textContent = 'Enter a full number with country code (e.g. 254703454155).';
+    errEl.textContent = 'Enter a full number with country code (e.g. 1234567890).';
     errEl.style.display = 'block';
     return;
   }
