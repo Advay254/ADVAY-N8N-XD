@@ -19,6 +19,22 @@ async function apiDelete(path) {
   return api(path, { method: 'DELETE' });
 }
 
+// ── button loading state (click feedback for every async action) ─────
+async function withLoading(btn, run, loadingLabel) {
+  if (!btn || btn.__busy) return;
+  btn.__busy = true;
+  const original = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = `<span class="btn-spinner"></span>${loadingLabel ? `<span>${loadingLabel}</span>` : ''}`;
+  try {
+    await run();
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = original;
+    btn.__busy = false;
+  }
+}
+
 // ── tabs ────────────────────────────────────────────────────────────
 const TABS = ['overview','pairing','chats','contacts','groups','status','docs','settings'];
 function activateTab(name) {
@@ -40,12 +56,14 @@ document.querySelectorAll('[data-tab-link]').forEach(el => {
 });
 
 // ── logout ──────────────────────────────────────────────────────────
-async function doLogout() {
-  await apiPost('/auth/logout', {});
-  window.location.href = '/';
+async function doLogout(btn) {
+  await withLoading(btn, async () => {
+    await apiPost('/auth/logout', {});
+    window.location.href = '/';
+  }, null);
 }
-document.getElementById('logoutBtn').addEventListener('click', doLogout);
-document.getElementById('settingsLogoutBtn').addEventListener('click', doLogout);
+document.getElementById('logoutBtn').addEventListener('click', (e) => doLogout(e.currentTarget));
+document.getElementById('settingsLogoutBtn').addEventListener('click', (e) => doLogout(e.currentTarget));
 
 // ── top bar live status (always polling, any tab) ──────────────────
 function setDot(el, status) {
@@ -80,15 +98,17 @@ async function loadOverview() {
   document.getElementById('ovDb').textContent = s.config && s.config.databaseEnabled ? 'Postgres' : 'Local file';
 }
 document.getElementById('refreshOverviewBtn').addEventListener('click', loadOverview);
-document.getElementById('saveStoreBtn').addEventListener('click', async () => {
+document.getElementById('saveStoreBtn').addEventListener('click', (e) => withLoading(e.currentTarget, async () => {
   const d = await apiPost('/session/save', {});
   advixToast(d.success ? 'Store flushed to disk.' : (d.error || 'Failed.'), d.success ? 'ok' : 'err');
-});
-document.getElementById('waLogoutBtn').addEventListener('click', async () => {
+}, 'Saving…'));
+document.getElementById('waLogoutBtn').addEventListener('click', (e) => {
   if (!confirm('This disconnects the WhatsApp session entirely. You will need to re-pair. Continue?')) return;
-  const d = await apiPost('/session/logout', {});
-  advixToast(d.success ? 'WhatsApp session cleared.' : (d.error || 'Failed.'), d.success ? 'ok' : 'err');
-  loadOverview();
+  withLoading(e.currentTarget, async () => {
+    const d = await apiPost('/session/logout', {});
+    advixToast(d.success ? 'WhatsApp session cleared.' : (d.error || 'Failed.'), d.success ? 'ok' : 'err');
+    await loadOverview();
+  }, 'Logging out…');
 });
 
 // ── PAIRING ─────────────────────────────────────────────────────────
@@ -107,7 +127,7 @@ function startPairTimer() {
     if (secs <= 0) clearInterval(pairTimerInt);
   }, 1000);
 }
-document.getElementById('pairGenBtn').addEventListener('click', async () => {
+document.getElementById('pairGenBtn').addEventListener('click', (e) => withLoading(e.currentTarget, async () => {
   const phone = document.getElementById('pairPhone').value.replace(/\D/g, '');
   const errEl = document.getElementById('pairErr1');
   errEl.style.display = 'none';
@@ -122,7 +142,7 @@ document.getElementById('pairGenBtn').addEventListener('click', async () => {
   showPairStep(2);
   startPairTimer();
   pollPairStatus();
-});
+}, 'Generating…'));
 document.getElementById('pairBackBtn').addEventListener('click', () => { clearInterval(pairTimerInt); showPairStep(1); });
 document.getElementById('copySidBtn').addEventListener('click', async () => {
   const text = document.getElementById('sidText').textContent;
@@ -170,14 +190,14 @@ async function loadChats() {
   renderChats(d.success ? d.chats : []);
 }
 document.getElementById('refreshChatsBtn').addEventListener('click', loadChats);
-document.getElementById('sendBtn').addEventListener('click', async () => {
+document.getElementById('sendBtn').addEventListener('click', (e) => withLoading(e.currentTarget, async () => {
   const to = document.getElementById('sendTo').value.trim();
   const text = document.getElementById('sendText').value.trim();
   if (!to || !text) return advixToast('Enter both a recipient and a message.', 'err');
   const d = await apiPost('/send/text', { to, text });
   advixToast(d.success ? 'Message sent.' : (d.error || 'Send failed.'), d.success ? 'ok' : 'err');
   if (d.success) document.getElementById('sendText').value = '';
-});
+}, 'Sending…'));
 
 // ── CONTACTS ────────────────────────────────────────────────────────
 function renderContacts(contacts) {
@@ -208,16 +228,29 @@ document.getElementById('contactSearch').addEventListener('input', (e) => {
     (c.jid || c.id || '').toLowerCase().includes(q)));
 });
 
+document.getElementById('checkNumberBtn').addEventListener('click', (e) => withLoading(e.currentTarget, async () => {
+  const raw = document.getElementById('checkNumber').value.trim();
+  const out = document.getElementById('checkNumberOut');
+  out.innerHTML = '';
+  if (!raw) { advixToast('Enter a number first.', 'err'); return; }
+  const d = await api(`/contacts/${encodeURIComponent(raw)}/exists`);
+  if (!d.success) { out.innerHTML = `<span style="color:var(--danger)">${escapeHtml(d.error || 'Check failed.')}</span>`; return; }
+  out.innerHTML = d.registered
+    ? `<span class="badge badge-privilege"><i data-icon="check"></i>Registered on WhatsApp</span>`
+    : `<span class="badge badge-danger"><i data-icon="close"></i>Not on WhatsApp</span>`;
+  advixHydrateIcons(out);
+}, 'Checking…'));
+
 // ── GROUPS ──────────────────────────────────────────────────────────
-document.getElementById('grpCreateBtn').addEventListener('click', async () => {
+document.getElementById('grpCreateBtn').addEventListener('click', (e) => withLoading(e.currentTarget, async () => {
   const subject = document.getElementById('grpSubject').value.trim();
   const participants = document.getElementById('grpParticipants').value.split(',').map(s => s.trim()).filter(Boolean);
   if (!subject || !participants.length) return advixToast('Enter a group name and at least one participant.', 'err');
   const d = await apiPost('/groups', { subject, participants });
   advixToast(d.success ? 'Group created.' : (d.error || 'Failed.'), d.success ? 'ok' : 'err');
-});
+}, 'Creating…'));
 let currentGroupId = null;
-document.getElementById('grpLookupBtn').addEventListener('click', async () => {
+document.getElementById('grpLookupBtn').addEventListener('click', (e) => withLoading(e.currentTarget, async () => {
   const id = document.getElementById('grpLookupId').value.trim();
   if (!id) return advixToast('Paste a group ID first.', 'err');
   const d = await api(`/groups/${encodeURIComponent(id)}`);
@@ -227,37 +260,39 @@ document.getElementById('grpLookupBtn').addEventListener('click', async () => {
   document.getElementById('grpName').textContent = d.group?.subject || d.subject || '—';
   document.getElementById('grpCount').textContent = (d.group?.participants || d.participants || []).length || '—';
   document.getElementById('grpInviteOut').textContent = '';
-});
-document.getElementById('grpRenameBtn').addEventListener('click', async () => {
+}, 'Looking up…'));
+document.getElementById('grpRenameBtn').addEventListener('click', (e) => withLoading(e.currentTarget, async () => {
   if (!currentGroupId) return;
   const subject = document.getElementById('grpNewSubject').value.trim();
   if (!subject) return advixToast('Enter a new name first.', 'err');
   const d = await apiPut(`/groups/${encodeURIComponent(currentGroupId)}/subject`, { subject });
   advixToast(d.success ? 'Group renamed.' : (d.error || 'Failed.'), d.success ? 'ok' : 'err');
-});
-document.getElementById('grpInviteBtn').addEventListener('click', async () => {
+}, 'Saving…'));
+document.getElementById('grpInviteBtn').addEventListener('click', (e) => withLoading(e.currentTarget, async () => {
   if (!currentGroupId) return;
   const d = await api(`/groups/${encodeURIComponent(currentGroupId)}/invite`);
   document.getElementById('grpInviteOut').textContent = d.success ? (d.inviteLink || d.invite || JSON.stringify(d)) : (d.error || 'Failed.');
-});
-document.getElementById('grpLeaveBtn').addEventListener('click', async () => {
+}, 'Fetching…'));
+document.getElementById('grpLeaveBtn').addEventListener('click', (e) => {
   if (!currentGroupId) return;
   if (!confirm('Leave this group?')) return;
-  const d = await apiDelete(`/groups/${encodeURIComponent(currentGroupId)}/leave`);
-  advixToast(d.success ? 'Left the group.' : (d.error || 'Failed.'), d.success ? 'ok' : 'err');
+  withLoading(e.currentTarget, async () => {
+    const d = await apiDelete(`/groups/${encodeURIComponent(currentGroupId)}/leave`);
+    advixToast(d.success ? 'Left the group.' : (d.error || 'Failed.'), d.success ? 'ok' : 'err');
+  }, 'Leaving…');
 });
 
 // ── STATUS (stories) ────────────────────────────────────────────────
 document.getElementById('statusColor').addEventListener('input', (e) => {
   document.getElementById('statusColorVal').textContent = e.target.value;
 });
-document.getElementById('statusPostBtn').addEventListener('click', async () => {
+document.getElementById('statusPostBtn').addEventListener('click', (e) => withLoading(e.currentTarget, async () => {
   const text = document.getElementById('statusText').value.trim();
   const backgroundColor = document.getElementById('statusColor').value;
   if (!text) return advixToast('Enter status text first.', 'err');
   const d = await apiPost('/status/text', { text, backgroundColor });
   advixToast(d.success ? 'Status posted.' : (d.error || 'Failed.'), d.success ? 'ok' : 'err');
-});
+}, 'Posting…'));
 
 // ── DOCUMENTATION ───────────────────────────────────────────────────
 let docsRendered = false;

@@ -41,6 +41,7 @@ window.ADVIX_DOCS = [
       { method:'GET',  path:'/contacts/254703454155@s.whatsapp.net' },
       { method:'GET',  path:'/contacts/254703454155@s.whatsapp.net/profilepic' },
       { method:'GET',  path:'/contacts/254703454155@s.whatsapp.net/status' },
+      { method:'GET',  path:'/contacts/254703454155@s.whatsapp.net/exists' },
       { method:'POST', path:'/contacts/254703454155@s.whatsapp.net/block', body:{ block:true } },
     ],
   },
