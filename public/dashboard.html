@@ -113,6 +113,15 @@
   .kv:last-child{ border-bottom:none; }
   .kv .k{ color:var(--mute); }
   .kv .v{ font-family:var(--f-mono); font-weight:600; text-align:right; }
+
+  /* [PATCH] Buy Me a Coffee widget — third-party script injects its own
+     floating button; this just nudges it above the mobile bottom nav so
+     the two never overlap. Selectors cover the known widget markup. */
+  @media(max-width:820px){
+    #bmc-wbtn, .bmc-btn-container, div[id^="bmc-wbtn"]{
+      bottom: 92px !important;
+    }
+  }
 </style>
 </head>
 <body>
@@ -184,7 +193,7 @@
           <div class="field" style="margin-bottom:16px;">
             <label for="pairPhone">Phone number (with country code)</label>
             <div class="input-wrap"><span class="ic"><i data-icon="smartphone"></i></span>
-              <input type="tel" id="pairPhone" placeholder="254703454155" inputmode="numeric"/>
+              <input type="tel" id="pairPhone" placeholder="1234567890" inputmode="numeric"/>
             </div>
           </div>
           <div class="alert err" id="pairErr1" style="display:none;padding:12px 14px;border-radius:10px;background:var(--danger-dim);border:1px solid rgba(229,72,77,.35);color:var(--danger);font-size:13px;margin-bottom:14px;"></div>
@@ -224,7 +233,7 @@
         <h3 style="font-size:14px;margin-bottom:12px;">Send a message</h3>
         <div class="row2">
           <div class="field"><label>To (number or JID)</label>
-            <div class="input-wrap"><span class="ic"><i data-icon="smartphone"></i></span><input type="text" id="sendTo" placeholder="254703454155"/></div>
+            <div class="input-wrap"><span class="ic"><i data-icon="smartphone"></i></span><input type="text" id="sendTo" placeholder="1234567890"/></div>
           </div>
           <div class="field"><label>Message</label>
             <div class="input-wrap"><span class="ic"><i data-icon="message"></i></span><input type="text" id="sendText" placeholder="Hello!"/></div>
@@ -247,7 +256,7 @@
         <h3 style="font-size:14px;margin-bottom:12px;">Check if a number is on WhatsApp</h3>
         <div class="row2">
           <div class="field"><label>Phone number</label>
-            <div class="input-wrap"><span class="ic"><i data-icon="smartphone"></i></span><input type="text" id="checkNumber" placeholder="254703454155"/></div>
+            <div class="input-wrap"><span class="ic"><i data-icon="smartphone"></i></span><input type="text" id="checkNumber" placeholder="1234567890"/></div>
           </div>
         </div>
         <button class="btn btn-ghost" id="checkNumberBtn" style="margin-top:14px;"><i data-icon="check"></i>Check number</button>
@@ -272,7 +281,7 @@
             <div class="input-wrap"><span class="ic"><i data-icon="users"></i></span><input type="text" id="grpSubject" placeholder="Project Updates"/></div>
           </div>
           <div class="field"><label>Participants (comma-separated numbers)</label>
-            <div class="input-wrap"><span class="ic"><i data-icon="contact"></i></span><input type="text" id="grpParticipants" placeholder="254700..., 254701..."/></div>
+            <div class="input-wrap"><span class="ic"><i data-icon="contact"></i></span><input type="text" id="grpParticipants" placeholder="1234567890, 1234567891"/></div>
           </div>
         </div>
         <button class="btn btn-signal" id="grpCreateBtn" style="margin-top:14px;">Create group</button>
@@ -365,5 +374,10 @@
 <script src="/assets/js/toast.js"></script>
 <script src="/assets/js/docs-data.js"></script>
 <script src="/assets/js/dashboard.js"></script>
+
+<!-- [PATCH] Buy Me a Coffee — persistent across every dashboard tab since
+     this is one shell page; the widget itself is a bottom-right floating
+     button with a built-in attention-bounce on load. -->
+<script data-name="BMC-Widget" data-cfasync="false" src="https://cdnjs.buymeacoffee.com/1.0.0/widget.prod.min.js" data-id="advay254" data-description="Support me on Buy me a coffee!" data-message="Like this tool? It's free. A coffee helps support future updates and new projects. ☕" data-color="#FF813F" data-position="Right" data-x_margin="18" data-y_margin="18"></script>
 </body>
 </html>
