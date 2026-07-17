@@ -6,9 +6,9 @@
  * WhatsApp JIDs are always <countrycode><nationalnumber>@s.whatsapp.net —
  * digits only, no "+", and critically, NO local trunk prefix (the leading
  * 0 you'd dial domestically in many countries, incl. Kenya's 07.../01...).
- * A number like "0703454155" isn't Kenya's number with the country code
+ * A number like "0712345678" isn't Kenya's number with the country code
  * missing, it's actively the WRONG digits — the correct form drops that 0
- * and prepends 254: "254703454155".
+ * and prepends 254: "254712345678".
  *
  * sock.sendMessage() will usually still return success for a
  * syntactically-plausible-but-wrong JID like that, because "sent to
@@ -32,7 +32,7 @@ function normalizeJid(jid) {
   if (digits.startsWith('0')) {
     throw new Error(
       `"${jid}" looks like a local-format number (leading 0), not international format. ` +
-      `Drop the 0 and prepend the country code — e.g. Kenya 0703454155 → 254703454155.`
+      `Drop the 0 and prepend the country code — e.g. Kenya 0712345678 → 254712345678.`
     );
   }
   if (digits.length < 8 || digits.length > 15) {
