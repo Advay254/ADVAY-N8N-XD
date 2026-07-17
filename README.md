@@ -2,11 +2,11 @@
 
 # ⚡ ADVIX-MD
 
-<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=22&duration=2800&pause=900&color=25D366&center=true&vCenter=true&width=750&lines=WhatsApp+%E2%86%94+n8n+HTTP+Gateway;Built+on+Baileys+%7C+Express+%7C+Node.js;Session-Persistent+%7C+Zero-Maintenance;Deploy+Once%2C+Automate+Forever" />
+<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=22&duration=2800&pause=900&color=25D366&center=true&vCenter=true&width=750&lines=WhatsApp+%E2%86%94+n8n+HTTP+Gateway;Built+on+Baileys+%7C+Express+%7C+Node.js;Session-Persistent+%7C+Zero-Maintenance;Deploy+Once%2C+Automate+Forever" alt="WhatsApp to n8n HTTP Gateway" />
 
 <br/>
 
-<img src="https://capsule-render.vercel.app/api?type=venom&height=150&text=One%20Number.%20One%20Gateway.%20Total%20Automation.&fontSize=26&color=0:0f2f1f,100:128C7E&fontColor=ffffff&stroke=25D366" width="100%" />
+<img src="https://capsule-render.vercel.app/api?type=venom&height=150&text=One%20Number.%20One%20Gateway.%20Total%20Automation.&fontSize=26&color=0:0f2f1f,100:128C7E&fontColor=ffffff&stroke=25D366" width="100%" alt="" />
 
 <br/>
 
@@ -160,7 +160,7 @@ Set all env variables from `.env.example` in the Render dashboard.
 
 Every protected endpoint requires:
 
-```
+```text
 X-API-Key: <your API_KEY>
 ```
 
@@ -200,11 +200,11 @@ Every WhatsApp event sends:
 
 ```json
 {
-  "chatId":          "2637XXXXXXXX@s.whatsapp.net",
+  "chatId":          "254712345678@s.whatsapp.net",
   "messageId":       "ABCDEF123456",
   "fromMe":          false,
-  "sender":          "2637XXXXXXXX@s.whatsapp.net",
-  "senderPhone":     "2637XXXXXXXX",
+  "sender":          "254712345678@s.whatsapp.net",
+  "senderPhone":     "254712345678",
   "pushName":        "John",
   "isGroup":         false,
   "timestamp":       1718000000000,
@@ -220,7 +220,7 @@ Every WhatsApp event sends:
 
 ```json
 {
-  "chatId":    "2637XXXXXXXX@s.whatsapp.net",
+  "chatId":    "254712345678@s.whatsapp.net",
   "messageId": "ABCDEF123456",
   "status":    "delivered"
 }
@@ -321,7 +321,7 @@ Every WhatsApp event sends:
 <summary><b>Example 1 — Auto-reply when someone texts "invoice"</b></summary>
 <br>
 
-```
+```text
 Webhook Trigger  ← ADVIX-MD posts here
   └─ IF  data.text  contains  "invoice"
        └─ HTTP Request
@@ -340,7 +340,7 @@ Webhook Trigger  ← ADVIX-MD posts here
 ```json
 POST /send/document
 {
-  "to": "2637XXXXXXXX@s.whatsapp.net",
+  "to": "254712345678@s.whatsapp.net",
   "url": "https://yoursite.com/invoice-001.pdf",
   "filename": "Invoice-001.pdf",
   "mimetype": "application/pdf",
@@ -354,7 +354,7 @@ POST /send/document
 <summary><b>Example 3 — Track real delivery status</b></summary>
 <br>
 
-```
+```text
 Webhook Trigger  ← fires on event: "message.status"
   └─ Switch on data.status
        ├─ "delivered" → mark CRM record as delivered
@@ -368,10 +368,10 @@ Webhook Trigger  ← fires on event: "message.status"
 <summary><b>Example 4 — Send a voice note</b></summary>
 <br>
 
-```
+```text
 POST /send/audio   (multipart/form-data)
   file:  <audio file>
-  to:    2637XXXXXXXX@s.whatsapp.net
+  to:    254712345678@s.whatsapp.net
   ptt:   true
 ```
 
@@ -397,11 +397,26 @@ POST /status/text
 
 | Type | Format |
 |---|---|
-| Individual | `2637XXXXXXXX@s.whatsapp.net` |
+| Individual | `254712345678@s.whatsapp.net` |
 | Group | `XXXXXXXXXX-XXXXXXXXXX@g.us` |
 | Status broadcast | `status@broadcast` (handled internally) |
 
-The API accepts bare numbers too — `2637XXXXXXXX` — and normalises them automatically.
+The API accepts bare numbers too — `254712345678` — and normalises them automatically.
+
+### Phone number format — the #1 beginner mistake
+
+Every `to` / `phone` field wants **country code + number, digits only, no `+`, no leading `0`.**
+
+| What you type | Result |
+|---|---|
+| `254712345678` | ✅ Correct |
+| `0712345678` | ❌ Rejected — that's the local dial format, not international |
+| `+254712345678` | ❌ Rejected — drop the `+` |
+| `254 712 345 678` | ❌ Rejected — no spaces |
+
+The rule, in one line: **take the number as you'd save it in your phone with a country code, then delete the `+`.** If your number normally starts with a `0` when dialing domestically (common in Kenya, the UK, and many other countries), that `0` gets replaced by the country code — it doesn't get kept. So Kenya's `0712345678` becomes `254712345678`, not `2540712345678`.
+
+Send an invalid format and the API returns a clear `400` error explaining the fix, rather than silently failing — see [`normalizeJid`](./src/utils.js) if you want to read the exact logic.
 
 ---
 
@@ -435,6 +450,6 @@ The API accepts bare numbers too — `2637XXXXXXXX` — and normalises them auto
 
 **"Automate the repetitive. Optimize the important. Build what lasts."**
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0f2f1f,100:128C7E&height=110&section=footer" width="100%" />
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0f2f1f,100:128C7E&height=110&section=footer" width="100%" alt="" />
 
 </div>
