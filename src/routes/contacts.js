@@ -49,6 +49,16 @@ router.get('/:jid/status', checkConnection, async (req, res) => {
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
+// [PATCH] Check whether a number is registered on WhatsApp at all —
+// distinct from /:jid which only reflects the LOCAL contact store.
+router.get('/:jid/exists', checkConnection, async (req, res) => {
+  try {
+    const jid     = normalizeJid(decodeURIComponent(req.params.jid));
+    const [result] = (await getSock().onWhatsApp(jid)) || [];
+    res.json({ success: true, jid, registered: !!result?.exists, whatsappJid: result?.jid || null });
+  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+});
+
 router.post('/:jid/block', checkConnection, async (req, res) => {
   try {
     const jid   = normalizeJid(decodeURIComponent(req.params.jid));
