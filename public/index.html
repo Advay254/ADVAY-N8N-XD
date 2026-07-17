@@ -6,10 +6,11 @@
 <title>ADVIX-MD — WhatsApp ↔ n8n Gateway</title>
 <meta name="description" content="A self-hosted WhatsApp to n8n HTTP gateway. One number, one endpoint, total automation."/>
 <link rel="stylesheet" href="/assets/css/theme.css"/>
+<link rel="stylesheet" href="/assets/css/landing-light.css"/>
 <style>
   /* ── Splash ── */
   #splash{
-    position:fixed; inset:0; z-index:200; background:var(--ink);
+    position:fixed; inset:0; z-index:200; background:#FFFFFF;
     display:flex; align-items:center; justify-content:center; flex-direction:column; gap:18px;
     transition:opacity .5s ease, visibility .5s ease;
   }
@@ -35,7 +36,7 @@
   }
 
   /* ── Nav ── */
-  .nav{ position:sticky; top:0; z-index:50; background:rgba(10,12,15,.85); backdrop-filter:blur(10px);
+  .nav{ position:sticky; top:0; z-index:50; background:rgba(255,255,255,.82); backdrop-filter:blur(10px);
     border-bottom:1px solid var(--line); }
   .nav-inner{ display:flex; align-items:center; justify-content:space-between; height:68px; }
   .brand{ display:flex; align-items:center; gap:10px; }
@@ -47,63 +48,74 @@
   .nav-links a:hover{ color:var(--paper); }
   .nav-cta{ display:flex; align-items:center; gap:14px; }
   .menu-btn{ width:40px; height:40px; display:flex; align-items:center; justify-content:center;
-    border-radius:var(--radius-sm); border:1px solid var(--line); background:transparent; color:var(--paper); cursor:pointer; }
+    border-radius:var(--radius-sm); border:1px solid var(--line); background:transparent; color:var(--paper); cursor:pointer;
+    transition:background .15s, transform .1s; }
+  .menu-btn:active{ transform:scale(.93); }
+  .menu-btn:hover{ background:var(--surface-2); }
 
   /* mobile slide-in panel */
-  .panel-scrim{ position:fixed; inset:0; background:rgba(0,0,0,.6); opacity:0; visibility:hidden;
+  .panel-scrim{ position:fixed; inset:0; background:rgba(15,23,42,.35); opacity:0; visibility:hidden;
     transition:opacity .2s; z-index:90; }
   .panel-scrim.show{ opacity:1; visibility:visible; }
   .panel{ position:fixed; top:0; right:0; bottom:0; width:min(320px,84vw); background:var(--surface);
     border-left:1px solid var(--line); z-index:100; transform:translateX(100%); transition:transform .25s ease;
-    display:flex; flex-direction:column; padding:20px; gap:6px; }
+    display:flex; flex-direction:column; padding:20px; gap:6px; box-shadow:-20px 0 50px rgba(16,24,40,.08); }
   .panel.show{ transform:translateX(0); }
   .panel-head{ display:flex; align-items:center; justify-content:space-between; margin-bottom:18px; }
-  .panel a{ display:flex; align-items:center; gap:12px; padding:13px 12px; border-radius:var(--radius-sm); font-weight:600; color:var(--paper); }
+  .panel a{ display:flex; align-items:center; gap:12px; padding:13px 12px; border-radius:var(--radius-sm); font-weight:600; color:var(--paper); transition:background .15s; }
   .panel a:hover{ background:var(--surface-2); }
   .panel a.primary{ background:var(--signal-dim); color:var(--signal); border:1px solid var(--signal-line); }
   .panel-foot{ margin-top:auto; font-family:var(--f-mono); font-size:11px; color:var(--mute-2); padding:12px; }
 
   /* ── Hero ── */
-  .hero{ padding:88px 0 64px; }
-  .hero-grid{ display:grid; gap:48px; align-items:center; }
+  .hero{ padding:76px 0 56px; }
+  .hero-grid{ display:grid; gap:44px; align-items:center; }
   @media(min-width:920px){ .hero-grid{ grid-template-columns:1.05fr .95fr; } }
-  .hero h1{ font-size:clamp(34px,5.4vw,54px); line-height:1.08; margin:16px 0 18px; }
+  .hero h1{ font-size:clamp(32px,5.4vw,52px); line-height:1.1; margin:16px 0 18px; }
   .hero h1 .accent{ color:var(--signal); }
   .hero p.lead{ font-size:17px; max-width:46ch; }
-  .hero-actions{ display:flex; flex-wrap:wrap; gap:12px; margin-top:28px; }
+  .hero-actions{ display:flex; flex-wrap:wrap; gap:12px; margin-top:28px; margin-bottom:8px; }
 
   /* signature mechanism diagram */
-  .mech{ position:relative; height:280px; display:flex; align-items:center; justify-content:center; }
+  .mech-panel{ background:linear-gradient(160deg,#EEF3FE 0%,#F8FAFE 100%); border:1px solid var(--line);
+    border-radius:var(--radius-lg); padding:26px 20px; position:relative; overflow:hidden; }
+  .mech{ position:relative; display:flex; align-items:center; justify-content:center; }
   .mech-row{ display:flex; align-items:center; gap:10px; width:100%; }
   .mech-node{ flex:1; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius);
-    padding:16px; display:flex; flex-direction:column; gap:8px; min-height:120px; }
+    padding:16px; display:flex; flex-direction:column; gap:8px; box-shadow:0 10px 26px -12px rgba(30,64,175,.16); }
   .mech-node .lbl{ font-family:var(--f-mono); font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--mute-2); }
   .mech-node .chip{ display:flex; align-items:center; gap:8px; color:var(--paper); font-weight:700; font-size:13px; }
   .mech-node .chip .ic{ color:var(--signal); }
   .mech-bubble{ background:var(--ink-2); border-radius:10px; padding:8px 10px; font-size:12px; color:var(--mute); }
   .mech-json{ font-family:var(--f-mono); font-size:10.5px; color:var(--signal); background:var(--ink-2); border-radius:8px; padding:8px 10px; line-height:1.5; }
-  .mech-arrow{ width:22px; color:var(--mute-2); flex-shrink:0; }
+  .mech-arrow{ width:20px; color:var(--mute-2); flex-shrink:0; }
   .mech-dot{ position:absolute; width:8px; height:8px; border-radius:50%; background:var(--signal); box-shadow:0 0 10px var(--signal);
     top:50%; left:0; animation:travel 3.2s linear infinite; }
   @keyframes travel{ 0%{ left:2%; opacity:0 } 8%{ opacity:1 } 46%{ left:48%; opacity:1 } 50%{opacity:0} 52%{ left:52%; opacity:1 } 92%{ left:96%; opacity:1 } 100%{ left:98%; opacity:0 } }
-  @media(max-width:640px){ .mech-row{ flex-direction:column; } .mech-arrow{ transform:rotate(90deg); } .mech-dot{ display:none; } }
+  @media(max-width:680px){
+    .mech-row{ flex-direction:column; align-items:stretch; }
+    .mech-arrow{ align-self:center; transform:rotate(90deg); margin:2px 0; }
+    .mech-dot{ display:none; }
+  }
 
   /* ── sections ── */
-  section{ padding:64px 0; }
-  .section-head{ max-width:60ch; margin-bottom:40px; }
+  section{ padding:60px 0; }
+  .section-head{ max-width:60ch; margin-bottom:36px; }
   .section-head h2{ font-size:clamp(24px,3.4vw,32px); margin-top:12px; }
 
   .steps{ display:grid; gap:20px; }
   @media(min-width:820px){ .steps{ grid-template-columns:repeat(3,1fr); } }
-  .step-card{ padding:26px; position:relative; }
-  .step-num{ font-family:var(--f-mono); font-size:34px; font-weight:700; color:var(--line); line-height:1; }
+  .step-card{ padding:26px; position:relative; transition:transform .2s ease, box-shadow .2s ease; }
+  .step-card:hover{ transform:translateY(-3px); }
+  .step-num{ font-family:var(--f-mono); font-size:34px; font-weight:700; color:var(--signal-dim); line-height:1; -webkit-text-stroke:1px var(--signal-line); }
   .step-card h3{ font-size:16px; margin:14px 0 8px; }
   .step-card p{ font-size:14px; }
 
   .grid-cards{ display:grid; gap:16px; }
   @media(min-width:640px){ .grid-cards{ grid-template-columns:repeat(2,1fr); } }
   @media(min-width:1024px){ .grid-cards{ grid-template-columns:repeat(4,1fr); } }
-  .feat-card{ padding:22px; }
+  .feat-card{ padding:22px; transition:transform .2s ease, box-shadow .2s ease; }
+  .feat-card:hover{ transform:translateY(-3px); }
   .feat-ic{ width:38px; height:38px; border-radius:10px; background:var(--signal-dim); border:1px solid var(--signal-line);
     display:flex; align-items:center; justify-content:center; color:var(--signal); margin-bottom:16px; }
   .feat-card h3{ font-size:15px; margin-bottom:6px; }
@@ -111,7 +123,7 @@
 
   .stack-strip{ display:flex; flex-wrap:wrap; gap:10px; }
   .stack-chip{ display:flex; align-items:center; gap:8px; padding:9px 14px; border-radius:100px; border:1px solid var(--line);
-    font-family:var(--f-mono); font-size:12px; color:var(--mute); }
+    background:var(--surface); font-family:var(--f-mono); font-size:12px; color:var(--mute); }
   .stack-chip .ic{ color:var(--signal); }
 
   footer{ border-top:1px solid var(--line); padding:32px 0; }
@@ -140,7 +152,7 @@
       <a href="#status">Status</a>
     </div>
     <div class="nav-cta">
-      <a href="/login" class="btn btn-signal btn-sm hide-mobile">Admin Login</a>
+      <a href="/login" class="btn btn-signal btn-sm hide-mobile">Login</a>
       <button class="menu-btn hide-desktop" id="menuBtn" aria-label="Open menu"><i data-icon="menu"></i></button>
     </div>
   </div>
@@ -152,12 +164,12 @@
     <span class="brand-name display">MENU</span>
     <button class="menu-btn" id="closeBtn" aria-label="Close menu"><i data-icon="close"></i></button>
   </div>
-  <a href="/"><i data-icon="grid" data-cls="hide-mobile"></i>Home</a>
+  <a href="/"><i data-icon="grid"></i>Home</a>
   <a href="#how"><i data-icon="activity"></i>How it works</a>
   <a href="#features"><i data-icon="message"></i>Capabilities</a>
   <a href="#status"><i data-icon="pulse"></i>System status</a>
-  <a href="/login" class="primary"><i data-icon="lock"></i>Admin login</a>
-  <div class="panel-foot mono">Owner-only area beyond this point.</div>
+  <a href="/login" class="primary"><i data-icon="lock"></i>Login</a>
+  <div class="panel-foot mono">ADVIX-MD gateway</div>
 </div>
 
 <main>
@@ -173,25 +185,27 @@
         </div>
       </div>
 
-      <div class="mech reveal">
-        <div class="mech-dot"></div>
-        <div class="mech-row">
-          <div class="mech-node">
-            <div class="lbl">WhatsApp</div>
-            <div class="chip"><i data-icon="message" class="ic"></i>Inbound message</div>
-            <div class="mech-bubble">"Any update on my order?"</div>
-          </div>
-          <i class="mech-arrow" data-icon="arrowRight"></i>
-          <div class="mech-node">
-            <div class="lbl">Webhook</div>
-            <div class="chip"><i data-icon="link" class="ic"></i>POST payload</div>
-            <div class="mech-json">{ "event": "message.received",<br/>&nbsp;&nbsp;"chatId": "...",<br/>&nbsp;&nbsp;"text": "..." }</div>
-          </div>
-          <i class="mech-arrow" data-icon="arrowRight"></i>
-          <div class="mech-node">
-            <div class="lbl">n8n</div>
-            <div class="chip"><i data-icon="activity" class="ic"></i>Workflow runs</div>
-            <div class="mech-bubble">Reply sent back via REST call.</div>
+      <div class="mech-panel reveal">
+        <div class="mech">
+          <div class="mech-dot"></div>
+          <div class="mech-row">
+            <div class="mech-node">
+              <div class="lbl">WhatsApp</div>
+              <div class="chip"><i data-icon="message" class="ic"></i>Inbound message</div>
+              <div class="mech-bubble">"Any update on my order?"</div>
+            </div>
+            <i class="mech-arrow" data-icon="arrowRight"></i>
+            <div class="mech-node">
+              <div class="lbl">Webhook</div>
+              <div class="chip"><i data-icon="link" class="ic"></i>POST payload</div>
+              <div class="mech-json">{ "event": "message.received",<br/>&nbsp;&nbsp;"chatId": "...",<br/>&nbsp;&nbsp;"text": "..." }</div>
+            </div>
+            <i class="mech-arrow" data-icon="arrowRight"></i>
+            <div class="mech-node">
+              <div class="lbl">n8n</div>
+              <div class="chip"><i data-icon="activity" class="ic"></i>Workflow runs</div>
+              <div class="mech-bubble">Reply sent back via REST call.</div>
+            </div>
           </div>
         </div>
       </div>
@@ -250,19 +264,16 @@
       <span id="healthTxt">Checking system status…</span>
     </div>
     <div class="foot-links">
-      <a href="/login">Admin login</a>
+      <a href="/login">Login</a>
     </div>
   </div>
 </footer>
 
 <script src="/assets/js/icons.js"></script>
 <script>
-  // ── Splash: only once per browser session ──
+  // ── Splash: shows on every fresh load, like a real app cold-start ──
   (function(){
     const splash = document.getElementById('splash');
-    const already = sessionStorage.getItem('advix_splash_shown');
-    if (already) { splash.classList.add('gone'); return; }
-    sessionStorage.setItem('advix_splash_shown', '1');
     setTimeout(()=> splash.classList.add('gone'), 3000);
   })();
 

@@ -242,6 +242,18 @@
     <!-- ── CONTACTS ── -->
     <section class="tab" data-pane="contacts">
       <div class="page-head"><h1>Contacts</h1><p>Everyone currently in the local contact store.</p></div>
+
+      <div class="card pane" style="margin-bottom:16px;">
+        <h3 style="font-size:14px;margin-bottom:12px;">Check if a number is on WhatsApp</h3>
+        <div class="row2">
+          <div class="field"><label>Phone number</label>
+            <div class="input-wrap"><span class="ic"><i data-icon="smartphone"></i></span><input type="text" id="checkNumber" placeholder="254703454155"/></div>
+          </div>
+        </div>
+        <button class="btn btn-ghost" id="checkNumberBtn" style="margin-top:14px;"><i data-icon="check"></i>Check number</button>
+        <div id="checkNumberOut" style="margin-top:12px;font-size:13.5px;"></div>
+      </div>
+
       <div class="toolbar">
         <div class="input-wrap"><span class="ic"><i data-icon="contact"></i></span><input type="text" id="contactSearch" placeholder="Search contacts…"/></div>
         <button class="btn btn-ghost btn-sm" id="refreshContactsBtn"><i data-icon="refresh"></i>Refresh</button>
