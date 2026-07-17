@@ -28,7 +28,7 @@ router.post('/code', requireAdminOrApiKey, async (req, res) => {
 
     const phone = String(req.body.phone || '').replace(/\D/g, '');
     if (!phone || phone.length < 7) {
-      return res.status(400).json({ success: false, error: 'Valid phone with country code required. Example: 254703454155' });
+      return res.status(400).json({ success: false, error: 'Valid phone with country code required. Example: 1234567890' });
     }
 
     let sock = await ensureConnecting();
