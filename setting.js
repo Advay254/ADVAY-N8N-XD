@@ -16,6 +16,11 @@ const setting = {
   AUTO_DOWNLOAD_MEDIA:   process.env.AUTO_DOWNLOAD_MEDIA   !== 'false',
   MEDIA_CLEANUP_HOURS:   parseInt(process.env.MEDIA_CLEANUP_HOURS || '24', 10),
   BOT_NAME:              process.env.BOT_NAME              || 'ADVIX-MD',
+  // [PATCH] Admin dashboard login — separate from API_KEY on purpose, so
+  // the credential that can view a live SESSION_ID isn't the same one
+  // handed to every n8n workflow that just needs to send messages.
+  ADMIN_USERNAME:        process.env.ADMIN_USERNAME         || '',
+  ADMIN_PASSWORD:        process.env.ADMIN_PASSWORD         || '',
 };
 
 module.exports = setting;

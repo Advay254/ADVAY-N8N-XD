@@ -34,7 +34,7 @@ async function seedSession() {
 
     if (!setting.SESSION_ID) {
       console.log(chalk.yellow('⚠️  No SESSION_ID set — running in pairing mode.'));
-      console.log(chalk.cyan(`   Open ${setting.BASE_URL}/pair in your browser to link your number.`));
+      console.log(chalk.cyan(`   Open ${setting.BASE_URL}/dashboard (log in) to link your number.`));
       return;
     }
 
@@ -65,7 +65,7 @@ async function seedSession() {
 
   if (!setting.SESSION_ID) {
     console.log(chalk.yellow('⚠️  No SESSION_ID set — running in pairing mode.'));
-    console.log(chalk.cyan(`   Open ${setting.BASE_URL}/pair in your browser to link your number.`));
+    console.log(chalk.cyan(`   Open ${setting.BASE_URL}/dashboard (log in) to link your number.`));
     return;
   }
 
@@ -89,20 +89,23 @@ function buildApp() {
 
   app.use(express.json({ limit: '25mb' }));
   app.use(express.urlencoded({ extended: true, limit: '25mb' }));
-  app.use('/media', express.static(MEDIA_DIR));
+  app.use('/media',  express.static(MEDIA_DIR));
+  app.use('/assets', express.static(path.join(__dirname, 'public', 'assets'))); // [PATCH]
 
   // ── Public routes (no auth) ──────────────────────────────────────
   app.use('/',     require('./src/routes/session'));  // /health
-  app.use('/pair', require('./src/routes/pair'));     // UI + /pair/code + /pair/session
+  app.use('/',     require('./src/routes/pages'));    // [PATCH] / , /login , /dashboard
+  app.use('/auth', require('./src/routes/auth'));     // [PATCH] login/logout/status
+  app.use('/pair', require('./src/routes/pair'));     // /pair/code + /pair/session (dual-auth)
 
-  // ── Protected routes (require X-API-Key) ────────────────────────
-  const { authMiddleware } = require('./src/middleware');
+  // ── Protected routes (X-API-Key OR admin dashboard session) ─────
+  const { requireAdminOrApiKey } = require('./src/middleware'); // [PATCH]
   const { apiRateLimit }   = require('./src/rateLimiter');
-  app.use('/send',     authMiddleware, apiRateLimit, require('./src/routes/send'));
-  app.use('/chats',    authMiddleware, apiRateLimit, require('./src/routes/chats'));
-  app.use('/contacts', authMiddleware, apiRateLimit, require('./src/routes/contacts'));
-  app.use('/groups',   authMiddleware, apiRateLimit, require('./src/routes/groups'));
-  app.use('/status',   authMiddleware, apiRateLimit, require('./src/routes/status'));
+  app.use('/send',     requireAdminOrApiKey, apiRateLimit, require('./src/routes/send'));
+  app.use('/chats',    requireAdminOrApiKey, apiRateLimit, require('./src/routes/chats'));
+  app.use('/contacts', requireAdminOrApiKey, apiRateLimit, require('./src/routes/contacts'));
+  app.use('/groups',   requireAdminOrApiKey, apiRateLimit, require('./src/routes/groups'));
+  app.use('/status',   requireAdminOrApiKey, apiRateLimit, require('./src/routes/status'));
 
   app.use((req, res) => res.status(404).json({ success: false, error: 'Endpoint not found.' }));
 
@@ -126,7 +129,7 @@ async function main() {
   app.listen(PORT, () => {
     console.log(chalk.green(`🚀 ADVIX-MD API listening on port ${PORT}`));
     console.log(chalk.cyan(`   Base URL : ${setting.BASE_URL}`));
-    console.log(chalk.cyan(`   Pair UI  : ${setting.BASE_URL}/pair`));
+    console.log(chalk.cyan(`   Dashboard: ${setting.BASE_URL}/dashboard`));
     console.log(chalk.cyan(`   Webhook  : ${setting.WEBHOOK_URL || '(not set)'}`));
   });
 
