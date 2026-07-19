@@ -7,11 +7,12 @@ const setting = require('../setting');
 async function sendWebhook(event, data) {
   if (!setting.WEBHOOK_URL) return;
 
-  // [PATCH] Optional allowlist filter — lets you silence events you don't
-  // use (e.g. contact.updated, presence.update) without touching n8n at all.
-  if (setting.WEBHOOK_EVENTS) {
-    const allowed = setting.WEBHOOK_EVENTS.split(',').map(e => e.trim()).filter(Boolean);
-    if (allowed.length && !allowed.includes(event)) return;
+  // [PATCH] Optional denylist filter — silences specific noisy events (e.g.
+  // contact.updated, presence.update) while everything else still comes
+  // through by default.
+  if (setting.WEBHOOK_EXCLUDE_EVENTS) {
+    const excluded = setting.WEBHOOK_EXCLUDE_EVENTS.split(',').map(e => e.trim()).filter(Boolean);
+    if (excluded.includes(event)) return;
   }
 
   const payload     = { event, timestamp: Date.now(), data };
