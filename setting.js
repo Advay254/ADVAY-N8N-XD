@@ -9,9 +9,9 @@ const setting = {
   OWNER_NUMBER:          process.env.OWNER_NUMBER          || '',
   WEBHOOK_URL:           process.env.WEBHOOK_URL           || '',
   WEBHOOK_RETRIES:       parseInt(process.env.WEBHOOK_RETRIES    || '3',  10),
-  // [PATCH] Optional comma-separated allowlist — e.g. "message.received,message.status".
-  // Leave unset to keep receiving every event (unchanged default behavior).
-  WEBHOOK_EVENTS:        process.env.WEBHOOK_EVENTS        || '',
+  // [PATCH] Optional comma-separated denylist — e.g. "contact.updated,presence.update".
+  // Everything is sent by default; listed events are the ones silently dropped.
+  WEBHOOK_EXCLUDE_EVENTS: process.env.WEBHOOK_EXCLUDE_EVENTS || '',
   API_KEY:               process.env.API_KEY               || 'changeme',
   PORT:                  parseInt(process.env.PORT          || '3000', 10),
   BASE_URL:              process.env.BASE_URL               || `http://localhost:${process.env.PORT || 3000}`,
