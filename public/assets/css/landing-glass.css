@@ -132,3 +132,70 @@ p{ color:var(--g-mute); }
 .g-reveal{ opacity:0; transform:translateY(20px); transition:opacity .7s ease, transform .7s ease; }
 .g-reveal.in{ opacity:1; transform:translateY(0); }
 @media (prefers-reduced-motion: reduce){ .g-reveal{ opacity:1; transform:none; } }
+
+/* ══════════════════════════ AUTHENTIC WHATSAPP TICKS ══════════════════════════
+   Double-check path sourced from Zeno Rocha's WhatsApp Web CSS replica
+   (MIT, codepen.io/zenorocha/pen/eZxYOK) — recolored per state. */
+.g-tick{ display:inline-flex; align-items:center; gap:0; }
+.g-tick svg{ width:15px; height:14px; display:block; }
+.g-tick .grey{ fill:rgba(255,255,255,.55); }
+.g-tick .blue{ fill:#4FC3F7; }
+
+/* ══════════════════════════ MARQUEE ══════════════════════════ */
+.g-marquee{ overflow:hidden; -webkit-mask:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent); mask:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent); }
+.g-marquee-track{ display:flex; gap:40px; width:max-content; animation:g-marquee-scroll 26s linear infinite; }
+.g-marquee-track span{ font-family:var(--f-mono); font-size:13px; color:var(--g-mute-2); white-space:nowrap; display:flex; align-items:center; gap:10px; }
+.g-marquee-track span::before{ content:''; width:4px; height:4px; border-radius:50%; background:var(--g-signal); }
+@keyframes g-marquee-scroll{ from{ transform:translateX(0); } to{ transform:translateX(-50%); } }
+@media (prefers-reduced-motion: reduce){ .g-marquee-track{ animation:none; } }
+
+/* ══════════════════════════ ANIMATED COUNTER ══════════════════════════ */
+.g-stat{ padding:20px; text-align:left; }
+.g-stat .num{ font-size:26px; font-weight:800; color:var(--g-paper); font-family:var(--f-mono); }
+.g-stat .lbl{ font-size:11.5px; color:var(--g-mute); margin-top:4px; }
+
+/* ══════════════════════════ TERMINAL ══════════════════════════ */
+.g-terminal{ padding:0; overflow:hidden; max-width:420px; }
+.g-terminal-bar{ display:flex; align-items:center; gap:7px; padding:12px 16px; border-bottom:1px solid var(--g-glass-border); }
+.g-terminal-bar span{ width:10px; height:10px; border-radius:50%; background:rgba(255,255,255,.15); }
+.g-terminal-body{ padding:18px 16px; font-family:var(--f-mono); font-size:12.5px; line-height:2.1; min-height:150px; }
+.g-terminal-line{ display:flex; align-items:center; gap:9px; opacity:0; }
+.g-terminal-line.show{ opacity:1; }
+.g-terminal-line .check{ color:var(--g-signal); width:14px; height:14px; flex-shrink:0; }
+.g-terminal-line .txt{ color:var(--g-mute); }
+
+/* ══════════════════════════ CODE BLOCK ══════════════════════════ */
+.g-code{ padding:0; overflow:hidden; }
+.g-code-bar{ display:flex; align-items:center; justify-content:space-between; padding:12px 16px; border-bottom:1px solid var(--g-glass-border); }
+.g-code-bar .lbl{ font-family:var(--f-mono); font-size:11px; color:var(--g-mute); }
+.g-code pre{ padding:18px 16px; font-family:var(--f-mono); font-size:12.5px; line-height:1.7; color:var(--g-signal); overflow-x:auto; }
+.g-code pre .k{ color:#7CF2B0; } .g-code pre .s{ color:#FFD08A; }
+
+/* ══════════════════════════ WORKFLOW DIAGRAM ══════════════════════════ */
+.g-flow{ display:flex; align-items:center; gap:8px; overflow-x:auto; padding:8px 4px 18px; scrollbar-width:thin; }
+.g-flow-node{ flex-shrink:0; display:flex; flex-direction:column; align-items:center; gap:8px; width:82px; text-align:center; }
+.g-flow-node .ic{ width:44px; height:44px; border-radius:14px; display:flex; align-items:center; justify-content:center; }
+.g-flow-node .ic svg{ width:20px; height:20px; }
+.g-flow-node .lbl{ font-size:11px; color:var(--g-mute); line-height:1.3; }
+.g-flow-arrow{ flex-shrink:0; color:var(--g-mute-2); width:16px; }
+
+/* ══════════════════════════ FAQ ══════════════════════════ */
+.g-faq-item{ padding:0 20px; }
+.g-faq-q{ display:flex; align-items:center; justify-content:space-between; gap:14px; padding:18px 0; cursor:pointer; font-weight:700; font-size:14.5px; color:var(--g-paper); }
+.g-faq-chev{ transition:transform .2s ease; color:var(--g-signal); flex-shrink:0; }
+.g-faq-item.open .g-faq-chev{ transform:rotate(180deg); }
+.g-faq-a{ max-height:0; overflow:hidden; transition:max-height .3s ease; }
+.g-faq-item.open .g-faq-a{ max-height:200px; }
+.g-faq-a p{ padding-bottom:18px; font-size:13.5px; }
+
+/* ══════════════════════════ STICKY CTA ══════════════════════════ */
+.g-sticky-cta{
+  position:fixed; left:50%; bottom:22px; transform:translate(-50%,140%); z-index:60;
+  transition:transform .3s cubic-bezier(.2,.9,.3,1);
+}
+.g-sticky-cta.show{ transform:translate(-50%,0); }
+
+/* ══════════════════════════ CONNECTING LINE ══════════════════════════ */
+.g-thread{ position:absolute; left:50%; top:0; bottom:0; width:1px; z-index:-1;
+  background:linear-gradient(180deg, transparent, rgba(37,211,102,.35) 15%, rgba(37,211,102,.35) 85%, transparent);
+  pointer-events:none; }
