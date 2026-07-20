@@ -45,6 +45,9 @@ window.ADVIX_ICONS = {
   trash:       '<line x1="5" y1="7" x2="19" y2="7"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M7 7l1 13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1l1-13"/>',
   plug:        '<line x1="12" y1="2" x2="12" y2="8"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><line x1="9" y1="18" x2="9" y2="22"/><line x1="15" y1="18" x2="15" y2="22"/>',
   pulse:       '<circle cx="12" cy="12" r="9"/><polyline points="8,12 10.5,12 12,9 14,15 15.5,12 16,12"/>',
+  brain:       '<path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 2.8V12a3 3 0 0 0 2 2.8V17a3 3 0 0 0 3 3h1V4z"/><path d="M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 2.8V12a3 3 0 0 1-2 2.8V17a3 3 0 0 1-3 3h-1V4z"/><line x1="12" y1="4" x2="12" y2="20"/>',
+  star:        '<polygon points="12,3 14.7,9 21,9.8 16.3,14 17.7,20.2 12,17 6.3,20.2 7.7,14 3,9.8 9.3,9"/>',
+  user:        '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-4 3-6.5 7-6.5s7 2.5 7 6.5"/>',
 };
 
 function advixHydrateIcons(root){
