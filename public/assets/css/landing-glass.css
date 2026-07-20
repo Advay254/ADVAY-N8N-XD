@@ -1,0 +1,134 @@
+/* ADVIX-MD — landing page v2: WhatsApp green, Glassmorphism 2.0.
+   Full from-scratch design system, scoped to index.html only.
+   Dashboard/login keep their own dark theme (theme.css), untouched. */
+
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800&family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+:root{
+  /* ── base atmosphere ── */
+  --g-bg:        #06120F;
+  --g-bg-2:      #081C17;
+  --g-paper:     #F2FBF7;
+  --g-mute:      #9FC2B4;
+  --g-mute-2:    #5E8579;
+
+  /* ── WhatsApp green system ── */
+  --g-signal:      #25D366;
+  --g-signal-deep: #00A884;
+  --g-teal:        #075E54;
+  --g-glow:        rgba(37,211,102,.55);
+
+  /* ── glass material ── */
+  --g-glass-bg:      linear-gradient(135deg, rgba(255,255,255,.10), rgba(255,255,255,.03));
+  --g-glass-bg-2:    linear-gradient(135deg, rgba(255,255,255,.14), rgba(255,255,255,.05));
+  --g-glass-border:  rgba(255,255,255,.14);
+  --g-glass-hi:      rgba(255,255,255,.35);
+  --g-glass-shadow:  0 30px 80px -20px rgba(0,0,0,.65);
+
+  --radius:    18px;
+  --radius-lg: 28px;
+  --f-display: 'Orbitron', sans-serif;
+  --f-body:    'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --f-mono:    'JetBrains Mono', ui-monospace, monospace;
+}
+
+*,*::before,*::after{ box-sizing:border-box; }
+
+body{
+  background:var(--g-bg);
+  color:var(--g-paper);
+  font-family:var(--f-body);
+}
+p{ color:var(--g-mute); }
+::selection{ background:rgba(37,211,102,.28); color:#fff; }
+
+/* ══════════════════════════ AMBIENT BACKGROUND ══════════════════════════ */
+.g-atmosphere{
+  position:fixed; inset:0; z-index:-1; overflow:hidden; background:var(--g-bg);
+}
+.g-atmosphere::before{
+  content:''; position:absolute; inset:-10%;
+  background:
+    radial-gradient(38vw 38vw at 12% 8%,  rgba(37,211,102,.28), transparent 60%),
+    radial-gradient(42vw 42vw at 88% 22%, rgba(0,168,132,.24), transparent 60%),
+    radial-gradient(46vw 46vw at 30% 92%, rgba(7,94,84,.35),   transparent 60%),
+    radial-gradient(36vw 36vw at 82% 88%, rgba(37,211,102,.16), transparent 60%);
+  filter:blur(10px);
+  animation:g-drift 26s ease-in-out infinite alternate;
+}
+.g-atmosphere::after{
+  content:''; position:absolute; inset:0;
+  background:linear-gradient(180deg, rgba(6,18,15,.2) 0%, rgba(6,18,15,.55) 55%, var(--g-bg) 100%);
+}
+@keyframes g-drift{
+  0%  { transform:translate(0,0) scale(1); }
+  100%{ transform:translate(-2%,2%) scale(1.06); }
+}
+@media (prefers-reduced-motion: reduce){ .g-atmosphere::before{ animation:none; } }
+
+/* ══════════════════════════ GLASS PRIMITIVES ══════════════════════════ */
+.glass{
+  background:var(--g-glass-bg);
+  backdrop-filter:blur(22px) saturate(160%);
+  -webkit-backdrop-filter:blur(22px) saturate(160%);
+  border:1px solid var(--g-glass-border);
+  border-radius:var(--radius);
+  box-shadow:var(--g-glass-shadow), inset 0 1px 0 var(--g-glass-hi);
+  position:relative;
+}
+
+/* magic-card style rotating glow border, revealed on hover/focus */
+@property --g-rotate{ syntax:'<angle>'; initial-value:132deg; inherits:false; }
+.glass-glow{ --g-rotate:132deg; }
+.glass-glow::before{
+  content:''; position:absolute; inset:-1px; border-radius:inherit; padding:1px; z-index:-1;
+  background:conic-gradient(from var(--g-rotate), transparent 0 60%, var(--g-signal) 78%, var(--g-teal) 88%, transparent 100%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor; mask-composite:exclude;
+  opacity:0; transition:opacity .35s ease;
+}
+.glass-glow:hover::before, .glass-glow:focus-within::before{ opacity:1; animation:g-spin 2.4s linear infinite; }
+@keyframes g-spin{ to{ --g-rotate:492deg; } }
+
+.g-eyebrow{
+  font-family:var(--f-mono); font-size:11.5px; letter-spacing:.16em; text-transform:uppercase;
+  color:var(--g-signal); display:inline-flex; align-items:center; gap:8px;
+  background:rgba(37,211,102,.10); border:1px solid rgba(37,211,102,.25);
+  padding:6px 14px 6px 10px; border-radius:100px;
+}
+.g-eyebrow::before{ content:''; width:6px; height:6px; border-radius:50%; background:var(--g-signal); box-shadow:0 0 8px var(--g-signal); }
+
+.g-btn{
+  display:inline-flex; align-items:center; justify-content:center; gap:9px;
+  height:52px; padding:0 26px; border-radius:100px; font-size:14.5px; font-weight:700;
+  cursor:pointer; border:1px solid transparent; transition:transform .15s ease, box-shadow .2s ease, opacity .15s;
+  font-family:var(--f-body); white-space:nowrap;
+}
+.g-btn:active{ transform:scale(.96); }
+.g-btn-signal{
+  background:linear-gradient(135deg, var(--g-signal), var(--g-signal-deep));
+  color:#05130D; box-shadow:0 14px 34px -10px var(--g-glow);
+}
+.g-btn-signal:hover{ box-shadow:0 18px 42px -8px var(--g-glow); }
+.g-btn-glass{
+  background:rgba(255,255,255,.06); backdrop-filter:blur(16px);
+  border-color:var(--g-glass-border); color:var(--g-paper);
+}
+.g-btn-glass:hover{ background:rgba(255,255,255,.11); border-color:rgba(255,255,255,.28); }
+.g-btn-sm{ height:42px; padding:0 18px; font-size:13px; }
+
+.g-icon-badge{
+  width:40px; height:40px; border-radius:12px; display:flex; align-items:center; justify-content:center;
+  background:linear-gradient(135deg, rgba(37,211,102,.22), rgba(0,168,132,.10));
+  border:1px solid rgba(37,211,102,.3); color:var(--g-signal); flex-shrink:0;
+}
+
+.g-dot{ width:8px; height:8px; border-radius:50%; background:var(--g-mute-2); }
+.g-dot.on{ background:var(--g-signal); box-shadow:0 0 10px var(--g-signal); }
+.g-dot.busy{ background:#E5A64D; animation:g-pulse 1.2s infinite; }
+.g-dot.off{ background:#E5484D; }
+@keyframes g-pulse{ 0%,100%{opacity:1} 50%{opacity:.35} }
+
+.g-reveal{ opacity:0; transform:translateY(20px); transition:opacity .7s ease, transform .7s ease; }
+.g-reveal.in{ opacity:1; transform:translateY(0); }
+@media (prefers-reduced-motion: reduce){ .g-reveal{ opacity:1; transform:none; } }
