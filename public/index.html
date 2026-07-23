@@ -7,160 +7,101 @@
 <meta name="description" content="A self-hosted WhatsApp gateway. One webhook, any automation platform — n8n, Make, Zapier, or your own code."/>
 <link rel="stylesheet" href="/assets/css/landing-glass.css"/>
 <style>
-  /* ══════════════════════════ SPLASH ══════════════════════════ */
-  #splash{
-    position:fixed; inset:0; height:100svh; width:100vw; z-index:300;
-    display:flex; align-items:center; justify-content:center; flex-direction:column; gap:22px;
-    background:radial-gradient(120% 100% at 50% 20%, #0B241D 0%, #06120F 62%);
-    transition:opacity .55s ease, visibility .55s ease;
-  }
-  #splash.gone{ opacity:0; visibility:hidden; pointer-events:none; }
-  .splash-badge-wrap{ position:relative; width:92px; height:92px; }
-  .splash-badge-wrap::after{
-    content:''; position:absolute; inset:-22px; border-radius:34px;
-    border:1px solid rgba(37,211,102,.35); animation:splash-ring 1.8s ease-out infinite;
-  }
-  .splash-badge{ animation:splash-pulse 2.2s ease-in-out infinite; filter:drop-shadow(0 8px 30px rgba(37,211,102,.45)); }
-  @keyframes splash-pulse{ 0%,100%{ transform:scale(1); } 50%{ transform:scale(1.05); } }
-  @keyframes splash-ring{ 0%{ transform:scale(.75); opacity:.9; } 100%{ transform:scale(1.6); opacity:0; } }
-  .splash-mark{ font-family:var(--f-display); font-weight:800; font-size:clamp(28px,7.5vw,42px); letter-spacing:.14em; color:var(--g-paper); opacity:0; animation:splash-in .7s ease .25s forwards; }
-  .splash-tag{ font-family:var(--f-mono); font-size:11px; letter-spacing:.2em; text-transform:uppercase; color:var(--g-mute); opacity:0; animation:splash-in .7s ease .55s forwards; }
-  @keyframes splash-in{ from{ opacity:0; transform:translateY(10px); } to{ opacity:1; transform:translateY(0); } }
-  @media (prefers-reduced-motion: reduce){
-    .splash-badge-wrap::after, .splash-badge{ animation:none; }
-    .splash-mark, .splash-tag{ opacity:1; animation:none; transform:none; }
-  }
-  body.g-locked{ overflow:hidden; height:100svh; }
-
   /* ══════════════════════════ NAV ══════════════════════════ */
-  .g-nav-wrap{ position:sticky; top:0; z-index:50; padding:14px 16px 0; }
-  .g-nav{ max-width:1180px; margin:0 auto; height:64px; padding:0 10px 0 18px; display:flex; align-items:center; justify-content:space-between; border-radius:100px; }
-  .g-brand{ display:flex; align-items:center; gap:10px; }
-  .g-brand-mark{ width:32px; height:32px; flex-shrink:0; }
-  .g-brand-name{ font-family:var(--f-display); font-size:14px; letter-spacing:.08em; font-weight:700; }
-  .g-nav-links{ display:none; align-items:center; gap:4px; }
+  .g-nav-wrap{ position:sticky; top:0; z-index:50; padding:16px 20px 0; }
+  .g-nav{ max-width:1180px; margin:0 auto; height:60px; padding:0 8px 0 16px; display:flex; align-items:center; justify-content:space-between; border-radius:100px; }
+  .g-brand{ display:flex; align-items:center; gap:9px; }
+  .g-brand-mark{ width:28px; height:28px; flex-shrink:0; }
+  .g-brand-name{ font-family:var(--f-display); font-size:13px; letter-spacing:.08em; font-weight:700; }
+  .g-nav-links{ display:none; align-items:center; gap:2px; }
   .g-nav-links a{ font-size:13px; font-weight:600; color:var(--g-mute); padding:9px 13px; border-radius:100px; transition:background .15s, color .15s; }
-  .g-nav-links a:hover{ color:var(--g-paper); background:rgba(255,255,255,.06); }
+  .g-nav-links a:hover{ color:var(--g-paper); background:rgba(255,255,255,.05); }
   @media(min-width:980px){ .g-nav-links{ display:flex; } }
-  .g-nav-right{ display:flex; align-items:center; gap:10px; }
-  .g-menu-btn{ width:42px; height:42px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:rgba(255,255,255,.06); border:1px solid var(--g-glass-border); color:var(--g-paper); cursor:pointer; }
-  .g-menu-btn:active{ transform:scale(.92); }
-  @media(min-width:980px){ .g-menu-btn{ display:none; } }
-
-  .g-scrim{ position:fixed; inset:0; background:rgba(4,10,8,.55); backdrop-filter:blur(4px); opacity:0; visibility:hidden; transition:opacity .25s; z-index:90; }
-  .g-scrim.show{ opacity:1; visibility:visible; }
-  .g-panel{ position:fixed; top:12px; right:12px; left:12px; z-index:100; padding:18px; transform:translateY(-140%); transition:transform .3s cubic-bezier(.2,.9,.3,1); display:flex; flex-direction:column; gap:4px; max-height:80vh; overflow-y:auto; }
-  .g-panel.show{ transform:translateY(0); }
-  .g-panel-head{ display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
-  .g-panel a{ display:flex; align-items:center; gap:12px; padding:14px 12px; border-radius:14px; font-weight:600; color:var(--g-paper); }
-  .g-panel a:hover{ background:rgba(255,255,255,.07); }
-  .g-panel a.primary{ background:linear-gradient(135deg, rgba(37,211,102,.22), rgba(0,168,132,.10)); color:var(--g-signal); }
 
   /* ══════════════════════════ HERO ══════════════════════════ */
-  .g-hero{ padding:52px 0 30px; position:relative; }
-  .g-hero-grid{ display:grid; gap:44px; align-items:center; }
-  @media(min-width:960px){ .g-hero-grid{ grid-template-columns:1.05fr .95fr; padding:36px 0 50px; } }
-  .g-hero h1{ font-size:clamp(30px,5.6vw,50px); line-height:1.1; margin:18px 0 16px; font-weight:800; letter-spacing:-.01em; }
+  .g-hero{ padding:64px 0 0; }
+  .g-hero-copy{ max-width:640px; }
+  .g-hero h1{ font-size:clamp(32px,5.6vw,56px); line-height:1.06; margin:20px 0 18px; font-weight:800; letter-spacing:-.015em; }
   .g-hero h1 .accent{ background:linear-gradient(100deg, var(--g-signal), #7CF2B0 60%, var(--g-signal-deep)); -webkit-background-clip:text; background-clip:text; color:transparent; }
-  .g-hero p.lead{ font-size:16.5px; max-width:46ch; line-height:1.65; }
-  .g-hero-actions{ display:flex; flex-wrap:wrap; gap:12px; margin-top:26px; }
-  .g-trust-row{ display:flex; flex-wrap:wrap; gap:8px 18px; margin-top:26px; }
-  .g-trust-row span{ display:flex; align-items:center; gap:6px; font-size:12.5px; color:var(--g-mute); }
-  .g-trust-row .ic{ color:var(--g-signal); width:14px; height:14px; }
+  .g-hero p.lead{ font-size:16.5px; max-width:48ch; line-height:1.6; }
+  .g-hero-actions{ display:flex; flex-wrap:wrap; gap:12px; margin-top:28px; }
+  .g-trust-line{ margin-top:24px; font-size:12.5px; color:var(--g-mute-2); }
+  .g-trust-line b{ color:var(--g-mute); font-weight:600; }
 
-  /* ── phone mockup, first-person ── */
-  .g-phone-stage{ position:relative; display:flex; align-items:center; justify-content:center; padding:16px 0; }
-  .g-phone{ width:min(280px,78vw); border-radius:38px; padding:14px; position:relative; z-index:2; }
-  .g-phone-notch{ width:64px; height:6px; border-radius:100px; background:rgba(255,255,255,.18); margin:0 auto 10px; }
-  .g-phone-screen{ background:linear-gradient(180deg,#0C2620,#081C17); border-radius:26px; overflow:hidden; border:1px solid rgba(255,255,255,.08); }
-  .g-phone-head{ display:flex; align-items:center; gap:10px; padding:14px 14px 12px; background:linear-gradient(135deg, rgba(37,211,102,.16), rgba(0,168,132,.06)); border-bottom:1px solid rgba(255,255,255,.06); }
-  .g-phone-avatar{ width:30px; height:30px; border-radius:50%; background:linear-gradient(135deg,var(--g-signal),var(--g-signal-deep)); flex-shrink:0; display:flex; align-items:center; justify-content:center; }
-  .g-phone-avatar svg{ width:16px; height:16px; color:#04130D; }
-  .g-phone-head .who{ font-size:12.5px; font-weight:700; color:var(--g-paper); }
-  .g-phone-head .sub{ font-size:10px; color:var(--g-signal); font-family:var(--f-mono); }
-  .g-phone-body{ padding:16px 12px; display:flex; flex-direction:column; gap:10px; min-height:250px; justify-content:flex-end; }
-  .g-bubble{ max-width:78%; padding:9px 12px; border-radius:14px; font-size:12.5px; line-height:1.45; opacity:0; transform:translateY(8px); transition:opacity .4s ease, transform .4s ease; }
+  /* ── hero stage: the mechanism itself ── */
+  .g-stage{ position:relative; margin-top:48px; padding:36px 24px 30px; overflow:hidden; }
+  .g-stage-grid{ display:grid; gap:36px; align-items:center; }
+  @media(min-width:900px){ .g-stage-grid{ grid-template-columns:.85fr 1.15fr; gap:40px; } }
+
+  .g-phone{ width:min(260px,72vw); margin:0 auto; border-radius:34px; padding:12px; background:rgba(255,255,255,.04); border:1px solid var(--g-hairline); position:relative; z-index:2; }
+  .g-phone-notch{ width:58px; height:5px; border-radius:100px; background:rgba(255,255,255,.16); margin:0 auto 9px; }
+  .g-phone-screen{ background:linear-gradient(180deg,#0C2620,#081C17); border-radius:22px; overflow:hidden; border:1px solid rgba(255,255,255,.06); }
+  .g-phone-head{ display:flex; align-items:center; gap:9px; padding:12px 12px 11px; background:linear-gradient(135deg, rgba(37,211,102,.14), rgba(0,168,132,.05)); border-bottom:1px solid rgba(255,255,255,.05); }
+  .g-phone-avatar{ width:26px; height:26px; border-radius:50%; background:linear-gradient(135deg,var(--g-signal),var(--g-signal-deep)); flex-shrink:0; display:flex; align-items:center; justify-content:center; }
+  .g-phone-avatar svg{ width:14px; height:14px; color:#04130D; }
+  .g-phone-head .who{ font-size:11.5px; font-weight:700; color:var(--g-paper); }
+  .g-phone-head .sub{ font-size:9.5px; color:var(--g-signal); font-family:var(--f-mono); }
+  .g-phone-body{ padding:14px 11px; display:flex; flex-direction:column; gap:9px; min-height:220px; justify-content:flex-end; }
+  .g-bubble{ max-width:80%; padding:8px 11px; border-radius:13px; font-size:12px; line-height:1.4; opacity:0; transform:translateY(8px); transition:opacity .4s ease, transform .4s ease; }
   .g-bubble.show{ opacity:1; transform:translateY(0); }
   .g-bubble.mine{ background:linear-gradient(135deg,var(--g-signal),var(--g-signal-deep)); color:#04130D; align-self:flex-end; border-bottom-right-radius:4px; font-weight:600; }
-  .g-bubble.theirs{ background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.08); align-self:flex-start; border-bottom-left-radius:4px; color:#E7F5EF; }
+  .g-bubble.theirs{ background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.07); align-self:flex-start; border-bottom-left-radius:4px; color:#E7F5EF; }
   .g-bubble .g-tick{ display:flex; justify-content:flex-end; margin-top:3px; }
-  .g-typing{ display:flex; gap:4px; padding:9px 12px; border-radius:14px; align-self:flex-start; background:rgba(255,255,255,.08); width:fit-content; opacity:0; transition:opacity .3s ease; }
+  .g-typing{ display:flex; gap:4px; padding:8px 11px; border-radius:13px; align-self:flex-start; background:rgba(255,255,255,.07); width:fit-content; opacity:0; transition:opacity .3s ease; }
   .g-typing.show{ opacity:1; }
-  .g-typing span{ width:5px; height:5px; border-radius:50%; background:var(--g-mute); animation:g-dot-bounce 1s infinite; }
+  .g-typing span{ width:4.5px; height:4.5px; border-radius:50%; background:var(--g-mute); animation:g-dot-bounce 1s infinite; }
   .g-typing span:nth-child(2){ animation-delay:.15s; } .g-typing span:nth-child(3){ animation-delay:.3s; }
   @keyframes g-dot-bounce{ 0%,60%,100%{ transform:translateY(0); opacity:.4; } 30%{ transform:translateY(-3px); opacity:1; } }
 
-  .g-webhook-float{ position:absolute; z-index:3; width:184px; padding:14px; right:-4%; bottom:6%; display:none; transition:box-shadow .3s ease, border-color .3s ease; }
-  @media(min-width:960px){ .g-webhook-float{ display:block; } }
-  .g-webhook-float.pulse-now{ box-shadow:0 0 0 1px rgba(37,211,102,.6), 0 20px 60px -10px rgba(37,211,102,.5); }
-  .g-webhook-float .lbl{ font-family:var(--f-mono); font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--g-mute); margin-bottom:6px; }
-  .g-webhook-float .chip{ display:flex; align-items:center; gap:7px; font-size:12px; font-weight:700; color:var(--g-paper); margin-bottom:8px; }
-  .g-webhook-float pre{ font-family:var(--f-mono); font-size:9.5px; color:var(--g-signal); line-height:1.5; white-space:pre-wrap; }
-  .g-phone-glow{ position:absolute; width:70%; height:70%; border-radius:50%; z-index:1; background:radial-gradient(circle, rgba(37,211,102,.35), transparent 70%); filter:blur(40px); }
+  .g-mech-chain{ display:flex; flex-direction:column; gap:14px; }
+  @media(min-width:900px){ .g-mech-chain{ gap:18px; } }
+  .g-mech-row{ display:flex; align-items:center; gap:10px; overflow-x:auto; padding-bottom:2px; }
+  .g-mech-caption{ font-size:13px; color:var(--g-mute); max-width:38ch; }
+  .g-mech-caption b{ color:var(--g-paper); }
+
+  .g-float-badge.b1{ top:8%; left:2%; transform:rotate(-4deg); background:rgba(255,255,255,.06); border:1px solid var(--g-hairline); backdrop-filter:blur(10px); }
+  .g-float-badge.b2{ bottom:10%; right:3%; transform:rotate(3deg); background:rgba(37,211,102,.12); border:1px solid rgba(37,211,102,.3); backdrop-filter:blur(10px); }
+  @media(max-width:640px){ .g-float-badge{ display:none; } }
 
   /* ══════════════════════════ generic section chrome ══════════════════════════ */
-  .g-section{ padding:56px 0; position:relative; }
-  .g-section-head{ max-width:64ch; margin-bottom:34px; }
-  .g-section-head h2{ font-size:clamp(23px,3.4vw,32px); margin-top:14px; font-weight:800; }
-  .g-section-head p{ margin-top:10px; font-size:14.5px; }
+  .g-cards-mixed{ display:grid; gap:16px; }
+  @media(min-width:860px){ .g-cards-mixed{ grid-template-columns:1fr 1fr; gap:40px; } }
 
-  .g-cards-2{ display:grid; gap:16px; } @media(min-width:640px){ .g-cards-2{ grid-template-columns:repeat(2,1fr); } }
-  .g-cards-3{ display:grid; gap:16px; } @media(min-width:700px){ .g-cards-3{ grid-template-columns:repeat(3,1fr); } }
-  .g-cards-4{ display:grid; gap:16px; } @media(min-width:640px){ .g-cards-4{ grid-template-columns:repeat(2,1fr); } } @media(min-width:1024px){ .g-cards-4{ grid-template-columns:repeat(3,1fr); } }
-  .g-cards-6{ display:grid; gap:16px; } @media(min-width:640px){ .g-cards-6{ grid-template-columns:repeat(2,1fr); } } @media(min-width:1000px){ .g-cards-6{ grid-template-columns:repeat(3,1fr); } }
+  .g-editorial{ display:grid; gap:36px; }
+  @media(min-width:860px){ .g-editorial{ grid-template-columns:.9fr 1.1fr; gap:56px; } }
+  .g-editorial-lead p{ margin-top:16px; font-size:14.5px; max-width:46ch; }
 
-  .g-uc-card, .g-why-card{ padding:22px; }
-  .g-uc-card h3, .g-why-card h3{ font-size:14.5px; margin:14px 0 6px; color:var(--g-paper); }
-  .g-uc-card p, .g-why-card p{ font-size:12.5px; }
+  .g-agnostic{ border-left:2px solid var(--g-signal); padding:4px 0 4px 20px; max-width:700px; }
+  .g-agnostic p{ font-size:14px; }
 
   .container{ max-width:1180px; margin:0 auto; padding:0 20px; }
   .icon{ width:1em; height:1em; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
   [data-icon]{ display:inline-flex; }
   .hide-mobile{ display:none; } @media(min-width:980px){ .hide-mobile{ display:initial; } }
 
-  .g-stat-grid{ display:grid; grid-template-columns:repeat(2,1fr); gap:12px; }
-  @media(min-width:820px){ .g-stat-grid{ grid-template-columns:repeat(5,1fr); } }
-
-  .g-perf-list{ display:grid; grid-template-columns:repeat(2,1fr); gap:12px 20px; }
-  @media(min-width:640px){ .g-perf-list{ grid-template-columns:repeat(3,1fr); } }
+  .g-perf-list{ display:grid; grid-template-columns:repeat(2,1fr); gap:14px 20px; }
   .g-perf-list li{ display:flex; align-items:center; gap:9px; font-size:13.5px; color:var(--g-paper); list-style:none; }
-  .g-perf-list .ic{ color:var(--g-signal); width:16px; height:16px; flex-shrink:0; }
+  .g-perf-list .ic{ color:var(--g-signal); width:15px; height:15px; flex-shrink:0; }
 
-  .g-agnostic-note{ padding:20px 22px; display:flex; gap:14px; align-items:flex-start; max-width:760px; }
-  .g-agnostic-note .ic{ color:var(--g-signal); flex-shrink:0; margin-top:2px; }
-  .g-agnostic-note p{ font-size:13.5px; }
-
-  .g-oss-actions{ display:flex; flex-wrap:wrap; gap:12px; margin-top:22px; }
-
-  footer.g-footer{ padding:26px 16px 40px; }
-  .g-foot-bar{ max-width:1180px; margin:0 auto; padding:16px 22px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; }
-  .g-foot-status{ display:flex; align-items:center; gap:9px; font-family:var(--f-mono); font-size:12px; color:var(--g-mute); }
-  .g-foot-links{ display:flex; gap:18px; }
-  .g-foot-links a{ font-size:13px; color:var(--g-mute); } .g-foot-links a:hover{ color:var(--g-paper); }
+  footer.g-footer{ padding:64px 20px 120px; border-top:1px solid var(--g-hairline); margin-top:20px; }
+  @media(min-width:980px){ footer.g-footer{ padding-bottom:64px; } }
+  .g-foot-grid{ max-width:1180px; margin:0 auto; display:grid; gap:40px; }
+  @media(min-width:760px){ .g-foot-grid{ grid-template-columns:1.4fr .8fr .8fr .8fr; } }
+  .g-foot-brand{ display:flex; align-items:center; gap:9px; margin-bottom:12px; }
+  .g-foot-brand svg{ width:26px; height:26px; }
+  .g-foot-tag{ font-size:13px; max-width:32ch; }
+  .g-foot-social{ display:flex; gap:10px; margin-top:20px; }
+  .g-foot-social a{ width:34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; color:var(--g-mute); border:1px solid var(--g-hairline); }
+  .g-foot-social a:hover{ color:var(--g-paper); border-color:rgba(255,255,255,.25); }
+  .g-foot-col h4{ font-size:11.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--g-mute-2); margin-bottom:14px; font-family:var(--f-mono); }
+  .g-foot-col a{ display:block; font-size:13.5px; color:var(--g-mute); padding:6px 0; }
+  .g-foot-col a:hover{ color:var(--g-paper); }
+  .g-foot-bottom{ max-width:1180px; margin:40px auto 0; padding-top:24px; border-top:1px solid var(--g-hairline); display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px; font-size:12px; color:var(--g-mute-2); }
 </style>
 </head>
 <body>
 
 <div class="g-atmosphere"></div>
-
-<div id="splash">
-  <div class="splash-badge-wrap">
-    <svg class="splash-badge" viewBox="0 0 64 64" width="92" height="92">
-      <defs><linearGradient id="splashGrad" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#25D366"/><stop offset="1" stop-color="#00A884"/>
-      </linearGradient></defs>
-      <rect x="2" y="2" width="60" height="60" rx="17" fill="url(#splashGrad)"/>
-      <path d="M14 17h36a3 3 0 0 1 3 3v19a3 3 0 0 1-3 3H27l-8 6.5V42h-5a3 3 0 0 1-3-3V20a3 3 0 0 1 3-3z" fill="#F2FBF7"/>
-      <circle cx="27" cy="29.5" r="2.6" fill="#07352B"/>
-      <circle cx="39" cy="29.5" r="2.6" fill="#07352B"/>
-      <rect x="25" y="35.5" width="16" height="2.6" rx="1.3" fill="#07352B"/>
-      <line x1="33" y1="14.5" x2="33" y2="11" stroke="#07352B" stroke-width="1.8" stroke-linecap="round"/>
-      <circle cx="33" cy="9.5" r="1.6" fill="#07352B"/>
-    </svg>
-  </div>
-  <div class="splash-mark">ADVIX-MD</div>
-  <div class="splash-tag">WhatsApp&nbsp;→&nbsp;Webhook&nbsp;→&nbsp;Anywhere</div>
-</div>
 
 <div class="g-nav-wrap">
   <nav class="g-nav glass">
@@ -171,223 +112,219 @@
     <div class="g-nav-links">
       <a href="#use-cases">Use Cases</a>
       <a href="#features">Features</a>
-      <a href="#how">API</a>
+      <a href="#api">API</a>
       <a href="#faq">FAQ</a>
       <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener">GitHub</a>
     </div>
-    <div class="g-nav-right">
-      <a href="/login" class="g-btn g-btn-signal g-btn-sm hide-mobile">Login</a>
-      <button class="g-menu-btn" id="menuBtn" aria-label="Open menu"><i data-icon="menu"></i></button>
-    </div>
+    <a href="/login" class="g-btn g-btn-signal g-btn-sm">Login</a>
   </nav>
-</div>
-
-<div class="g-scrim" id="scrim"></div>
-<div class="g-panel glass" id="panel">
-  <div class="g-panel-head"><span class="g-brand-name">MENU</span><button class="g-menu-btn" id="closeBtn" aria-label="Close menu"><i data-icon="close"></i></button></div>
-  <a href="/"><i data-icon="grid"></i>Home</a>
-  <a href="#use-cases"><i data-icon="message"></i>Use Cases</a>
-  <a href="#features"><i data-icon="pulse"></i>Features</a>
-  <a href="#how"><i data-icon="link"></i>API &amp; Webhook</a>
-  <a href="#faq"><i data-icon="book"></i>FAQ</a>
-  <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener"><i data-icon="externalLink"></i>GitHub</a>
-  <a href="/login" class="primary"><i data-icon="lock"></i>Login</a>
 </div>
 
 <main>
   <!-- ══════════════════ HERO ══════════════════ -->
-  <section class="g-hero">
-    <div class="container g-hero-grid">
-      <div>
+  <section class="g-hero" id="hero">
+    <div class="container">
+      <div class="g-hero-copy">
         <div class="g-eyebrow">AI-POWERED WHATSAPP AUTOMATION</div>
         <h1>Turn WhatsApp into your<br/><span class="accent">most powerful automation channel.</span></h1>
-        <p class="lead">Connect your WhatsApp number to n8n, Make, Zapier, or your own code with a single webhook. Send and receive messages, automate conversations, call AI models, store data, and build real products.</p>
+        <p class="lead">Connect your WhatsApp number to n8n, Make, Zapier, or your own code with a single webhook — and build real products on top of it.</p>
         <div class="g-hero-actions">
           <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener" class="g-btn g-btn-signal">Get Started<i data-icon="arrowRight"></i></a>
-          <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener" class="g-btn g-btn-glass">View Documentation</a>
+          <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener" class="g-btn g-btn-ghost">View Documentation</a>
         </div>
-        <div class="g-trust-row">
-          <span><i data-icon="check" class="ic"></i>Self-Hosted</span>
-          <span><i data-icon="check" class="ic"></i>REST API</span>
-          <span><i data-icon="check" class="ic"></i>Webhook Ready</span>
-          <span><i data-icon="check" class="ic"></i>Any Platform</span>
-          <span><i data-icon="check" class="ic"></i>AI Friendly</span>
-        </div>
+        <p class="g-trust-line"><b>Self-hosted</b> · <b>REST API</b> · <b>Webhook ready</b> · <b>Any platform</b> · <b>AI friendly</b></p>
       </div>
 
-      <div class="g-phone-stage g-reveal">
-        <div class="g-phone-glow"></div>
-        <div class="g-phone glass">
-          <div class="g-phone-notch"></div>
-          <div class="g-phone-screen">
-            <div class="g-phone-head">
-              <div class="g-phone-avatar"><i data-icon="user"></i></div>
-              <div><div class="who">Advix Assistant</div><div class="sub">● online</div></div>
+      <div class="glass g-stage g-reveal">
+        <div class="g-float-badge b1 g-float-badge-el"><span class="dot2"></span>message.received</div>
+        <div class="g-float-badge b2 g-float-badge-el"><span class="dot2"></span>200 OK · webhook delivered</div>
+
+        <div class="g-stage-grid">
+          <div class="g-phone">
+            <div class="g-phone-notch"></div>
+            <div class="g-phone-screen">
+              <div class="g-phone-head">
+                <div class="g-phone-avatar"><i data-icon="user"></i></div>
+                <div><div class="who">Advix Assistant</div><div class="sub">● online</div></div>
+              </div>
+              <div class="g-phone-body">
+                <div class="g-bubble mine" id="demoB1">Any update on my order?<span class="g-tick"></span></div>
+                <div class="g-typing" id="demoTyping"><span></span><span></span><span></span></div>
+                <div class="g-bubble theirs" id="demoReply">Your order ships tomorrow morning!</div>
+                <div class="g-bubble mine" id="demoB2">Perfect, thank you!<span class="g-tick"></span></div>
+              </div>
             </div>
-            <div class="g-phone-body">
-              <div class="g-bubble mine" id="demoB1">Any update on my order?<span class="g-tick"></span></div>
-              <div class="g-typing" id="demoTyping"><span></span><span></span><span></span></div>
-              <div class="g-bubble theirs" id="demoReply">Your order ships tomorrow morning!</div>
-              <div class="g-bubble mine" id="demoB2">Perfect, thank you!<span class="g-tick"></span></div>
+          </div>
+
+          <div class="g-mech-chain">
+            <div class="g-mech-caption">A message on WhatsApp becomes a webhook <b>instantly</b> — and whatever you build on top decides what happens next.</div>
+            <div class="g-mech-row" id="webhookFloat">
+              <div class="g-flow-node"><div class="ic"><i data-icon="message"></i></div><div class="lbl">WhatsApp</div></div>
+              <i class="g-flow-arrow" data-icon="arrowRight"></i>
+              <div class="g-flow-node"><div class="ic"><i data-icon="link"></i></div><div class="lbl">Webhook</div></div>
+              <i class="g-flow-arrow" data-icon="arrowRight"></i>
+              <div class="g-flow-node"><div class="ic"><i data-icon="settings"></i></div><div class="lbl">n8n / Make / Code</div></div>
+              <i class="g-flow-arrow" data-icon="arrowRight"></i>
+              <div class="g-flow-node"><div class="ic"><i data-icon="brain"></i></div><div class="lbl">AI / LLM</div></div>
+              <i class="g-flow-arrow" data-icon="arrowRight"></i>
+              <div class="g-flow-node"><div class="ic"><i data-icon="send"></i></div><div class="lbl">Reply</div></div>
             </div>
           </div>
         </div>
-        <div class="g-webhook-float glass glass-glow" id="webhookFloat">
-          <div class="lbl">Webhook</div>
-          <div class="chip"><i data-icon="link"></i>POST payload</div>
-          <pre>{ "event":
-  "message.received",
-  "chatId": "..." }</pre>
-        </div>
       </div>
     </div>
   </section>
 
-  <!-- ══════════════════ SOCIAL PROOF MARQUEE ══════════════════ -->
-  <section style="padding:8px 0 40px;">
+  <!-- ══════════════════ TRUST STRIP ══════════════════ -->
+  <section class="g-section-tight">
     <div class="container">
-      <p style="text-align:center;font-size:12px;color:var(--g-mute-2);margin-bottom:16px;">Built for developers who automate with</p>
-      <div class="g-marquee">
-        <div class="g-marquee-track">
-          <span>n8n</span><span>Make</span><span>Zapier</span><span>OpenAI</span><span>Claude</span><span>Gemini</span><span>Groq</span><span>Ollama</span><span>Supabase</span><span>PostgreSQL</span><span>Your Own Code</span>
-          <span>n8n</span><span>Make</span><span>Zapier</span><span>OpenAI</span><span>Claude</span><span>Gemini</span><span>Groq</span><span>Ollama</span><span>Supabase</span><span>PostgreSQL</span><span>Your Own Code</span>
-        </div>
+      <p style="font-size:12px;color:var(--g-mute-2);margin-bottom:22px;">Built for developers who automate with</p>
+      <div class="g-trust-strip">
+        <div class="g-trust-mark"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="4" fill="none" stroke="#EA4B71" stroke-width="2"/><circle cx="18" cy="6" r="3" fill="#EA4B71"/><circle cx="18" cy="18" r="3" fill="#EA4B71"/><line x1="9.5" y1="10" x2="15.5" y2="7" stroke="#EA4B71" stroke-width="2"/><line x1="9.5" y1="14" x2="15.5" y2="17" stroke="#EA4B71" stroke-width="2"/></svg><span>n8n</span></div>
+        <div class="g-trust-mark"><svg viewBox="0 0 24 24"><rect width="24" height="24" rx="7" fill="#25D366"/><path d="M6.5 7.5h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-6l-3 2.3v-2.3h-2a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1z" fill="#fff"/></svg><span>WhatsApp</span></div>
+        <div class="g-trust-mark"><svg viewBox="0 0 24 24"><circle cx="12" cy="5.2" r="3" fill="#E9EDEA"/><circle cx="18.8" cy="9.1" r="3" fill="#E9EDEA"/><circle cx="18.8" cy="14.9" r="3" fill="#E9EDEA"/><circle cx="12" cy="18.8" r="3" fill="#E9EDEA"/><circle cx="5.2" cy="14.9" r="3" fill="#E9EDEA"/><circle cx="5.2" cy="9.1" r="3" fill="#E9EDEA"/></svg><span>OpenAI</span></div>
+        <div class="g-trust-mark"><svg viewBox="0 0 24 24">
+          <line x1="12" y1="3" x2="12" y2="9" stroke="#D97757" stroke-width="2.2" stroke-linecap="round"/>
+          <line x1="12" y1="15" x2="12" y2="21" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" transform="rotate(60 12 12)"/>
+          <line x1="12" y1="15" x2="12" y2="21" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" transform="rotate(120 12 12)"/>
+          <line x1="12" y1="3" x2="12" y2="9" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" transform="rotate(60 12 12)"/>
+          <line x1="12" y1="3" x2="12" y2="9" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" transform="rotate(120 12 12)"/>
+          <line x1="12" y1="3" x2="12" y2="9" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" transform="rotate(180 12 12)"/>
+        </svg><span>Claude</span></div>
+        <div class="g-trust-mark"><svg viewBox="0 0 24 24"><defs><linearGradient id="gemGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4C8DF6"/><stop offset="1" stop-color="#E06AA5"/></linearGradient></defs><path d="M12 2 L14 10 L22 12 L14 14 L12 22 L10 14 L2 12 L10 10 Z" fill="url(#gemGrad)"/></svg><span>Gemini</span></div>
+        <div class="g-trust-mark"><i data-icon="activity"></i><span>Groq</span></div>
+        <div class="g-trust-mark"><i data-icon="brain"></i><span>Ollama</span></div>
+        <div class="g-trust-mark"><svg viewBox="0 0 24 24"><path d="M13 2 L4 14 h6 l-1 8 L20 10 h-6 z" fill="#3ECF8E"/></svg><span>Supabase</span></div>
+        <div class="g-trust-mark"><i data-icon="database" style="color:#6E9BC4"></i><span>PostgreSQL</span></div>
+        <div class="g-trust-mark"><i data-icon="settings"></i><span>Your Own Code</span></div>
       </div>
     </div>
   </section>
 
-  <!-- ══════════════════ STATS ══════════════════ -->
-  <section style="padding-bottom:40px;">
-    <div class="container g-stat-grid" data-reveal-group>
-      <div class="glass g-stat"><div class="num" data-count="15" data-suffix="+">0</div><div class="lbl">REST Endpoints</div></div>
-      <div class="glass g-stat"><div class="num" data-count="10" data-suffix="+">0</div><div class="lbl">Supported Media Types</div></div>
-      <div class="glass g-stat"><div class="num">Real-time</div><div class="lbl">Webhook Events</div></div>
-      <div class="glass g-stat"><div class="num" data-count="300" data-suffix="ms">0</div><div class="lbl">Typical API Response</div></div>
-      <div class="glass g-stat"><div class="num">100%</div><div class="lbl">Self-Hosted Control</div></div>
+  <div class="container"><div class="g-divider"></div></div>
+
+  <!-- ══════════════════ STATS — editorial ══════════════════ -->
+  <section class="g-section-tight">
+    <div class="container g-editorial" style="align-items:center;">
+      <div>
+        <div class="g-stat-lead"><span data-count="15" data-suffix="+">0</span></div>
+        <div class="g-stat-lead-lbl">REST endpoints, documented and ready to call</div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:24px;" data-reveal-group>
+        <div class="g-stat-mini"><div class="num" data-count="10" data-suffix="+">0</div><div class="lbl">Media Types</div></div>
+        <div class="g-stat-mini"><div class="num" data-count="300" data-suffix="ms">0</div><div class="lbl">Typical Response</div></div>
+        <div class="g-stat-mini"><div class="num">100%</div><div class="lbl">Self-Hosted</div></div>
+      </div>
     </div>
   </section>
 
-  <!-- ══════════════════ NOT JUST N8N NOTE ══════════════════ -->
-  <section style="padding:0 0 50px;">
+  <!-- ══════════════════ NOT JUST N8N ══════════════════ -->
+  <section class="g-section-tight">
     <div class="container">
-      <div class="glass g-agnostic-note">
-        <i data-icon="link" class="ic"></i>
-        <p><strong style="color:var(--g-paper)">n8n is used throughout as the example platform</strong> because it's what many people reach for first — but ADVIX-MD is a plain REST API underneath. Call it from Make, Zapier, a browser extension, a cron job, your own backend, or anything else that can send an HTTP request. Nothing here locks you into n8n specifically.</p>
+      <div class="g-agnostic">
+        <p><b style="color:var(--g-paper)">n8n is used here as the example platform</b> — but underneath, ADVIX-MD is a plain REST API. Call it from Make, Zapier, a cron job, your own backend, or anything that can send an HTTP request. Nothing locks you into n8n specifically.</p>
       </div>
     </div>
   </section>
 
-  <!-- ══════════════════ USE CASES ══════════════════ -->
+  <!-- ══════════════════ USE CASES — mixed composition ══════════════════ -->
   <section class="g-section" id="use-cases">
     <div class="container">
-      <div class="g-section-head"><div class="g-eyebrow">USE CASES</div><h2>What can you build?</h2></div>
-      <div class="g-cards-6" data-reveal-group>
-        <div class="glass glass-glow g-uc-card"><div class="g-icon-badge"><i data-icon="brain"></i></div><h3>AI Customer Support</h3><p>Automatically answer customer questions using your preferred AI model.</p></div>
-        <div class="glass glass-glow g-uc-card"><div class="g-icon-badge"><i data-icon="pulse"></i></div><h3>Order Notifications</h3><p>Send payment confirmations, shipping updates, and reminders.</p></div>
-        <div class="glass glass-glow g-uc-card"><div class="g-icon-badge"><i data-icon="user"></i></div><h3>Lead Qualification</h3><p>Capture leads from WhatsApp and send them into your CRM automatically.</p></div>
-        <div class="glass glass-glow g-uc-card"><div class="g-icon-badge"><i data-icon="clock"></i></div><h3>Appointment Booking</h3><p>Book appointments and send reminders without human intervention.</p></div>
-        <div class="glass glass-glow g-uc-card"><div class="g-icon-badge"><i data-icon="users"></i></div><h3>Team Notifications</h3><p>Receive instant WhatsApp alerts whenever something important happens.</p></div>
-        <div class="glass glass-glow g-uc-card"><div class="g-icon-badge"><i data-icon="settings"></i></div><h3>AI Personal Assistant</h3><p>Control your workflows, databases, and APIs directly from WhatsApp.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ══════════════════ WHY CHOOSE ══════════════════ -->
-  <section class="g-section" id="features">
-    <div class="container">
-      <div class="g-section-head"><div class="g-eyebrow">WHY ADVIX-MD</div><h2>Built to get out of your way</h2></div>
-      <div class="g-cards-6" data-reveal-group>
-        <div class="glass glass-glow g-why-card"><div class="g-icon-badge"><i data-icon="link"></i></div><h3>One webhook</h3><p>Every incoming message becomes a webhook event.</p></div>
-        <div class="glass glass-glow g-why-card"><div class="g-icon-badge"><i data-icon="image"></i></div><h3>Media support</h3><p>Images, audio, documents, videos, and contacts.</p></div>
-        <div class="glass glass-glow g-why-card"><div class="g-icon-badge"><i data-icon="database"></i></div><h3>Session persistence</h3><p>Reconnect automatically after restarts with optional Postgres.</p></div>
-        <div class="glass glass-glow g-why-card"><div class="g-icon-badge"><i data-icon="pulse"></i></div><h3>Fast delivery</h3><p>Low-latency message sending and receiving.</p></div>
-        <div class="glass glass-glow g-why-card"><div class="g-icon-badge"><i data-icon="settings"></i></div><h3>REST API</h3><p>Simple endpoints designed for automation, not a proprietary SDK.</p></div>
-        <div class="glass glass-glow g-why-card"><div class="g-icon-badge"><i data-icon="shield"></i></div><h3>Self-hosted</h3><p>Your server. Your data. Your control.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ══════════════════ WORKFLOW DIAGRAM ══════════════════ -->
-  <section class="g-section" id="how">
-    <div class="container">
-      <div class="g-section-head"><div class="g-eyebrow">SEQUENCE</div><h2>Every message becomes an automation.</h2><p>Incoming messages trigger webhooks which start your workflow — on n8n, or anywhere else — and return responses back to WhatsApp.</p></div>
-      <div class="glass" style="padding:20px 16px;">
-        <div class="g-flow">
-          <div class="g-flow-node"><div class="g-icon-badge ic"><i data-icon="user"></i></div><div class="lbl">Customer</div></div>
-          <i class="g-flow-arrow" data-icon="arrowRight"></i>
-          <div class="g-flow-node"><div class="g-icon-badge ic"><i data-icon="message"></i></div><div class="lbl">WhatsApp</div></div>
-          <i class="g-flow-arrow" data-icon="arrowRight"></i>
-          <div class="g-flow-node"><div class="g-icon-badge ic"><i data-icon="link"></i></div><div class="lbl">ADVIX-MD</div></div>
-          <i class="g-flow-arrow" data-icon="arrowRight"></i>
-          <div class="g-flow-node"><div class="g-icon-badge ic"><i data-icon="activity"></i></div><div class="lbl">Webhook</div></div>
-          <i class="g-flow-arrow" data-icon="arrowRight"></i>
-          <div class="g-flow-node"><div class="g-icon-badge ic"><i data-icon="settings"></i></div><div class="lbl">n8n / Make / Your Code</div></div>
-          <i class="g-flow-arrow" data-icon="arrowRight"></i>
-          <div class="g-flow-node"><div class="g-icon-badge ic"><i data-icon="brain"></i></div><div class="lbl">AI / LLM</div></div>
-          <i class="g-flow-arrow" data-icon="arrowRight"></i>
-          <div class="g-flow-node"><div class="g-icon-badge ic"><i data-icon="database"></i></div><div class="lbl">Database</div></div>
-          <i class="g-flow-arrow" data-icon="arrowRight"></i>
-          <div class="g-flow-node"><div class="g-icon-badge ic"><i data-icon="send"></i></div><div class="lbl">WhatsApp Reply</div></div>
+      <div class="g-eyebrow-block"><div class="g-eyebrow">USE CASES</div></div>
+      <h2 class="g-head-lg">What can you build?</h2>
+      <div class="g-cards-mixed" style="margin-top:40px;">
+        <div class="glass glass-glow g-featured g-reveal">
+          <div class="g-icon-badge"><i data-icon="brain"></i></div>
+          <h3>AI Customer Support</h3>
+          <p>Automatically answer customer questions using your preferred AI model — OpenAI, Claude, Gemini, Groq, or Ollama — with full conversation context.</p>
+        </div>
+        <div class="g-list" data-reveal-group>
+          <div class="g-compact-row"><div class="g-icon-badge" style="width:34px;height:34px;"><i data-icon="pulse"></i></div><div><h4>Order Notifications</h4><p>Payment confirmations, shipping updates, reminders.</p></div></div>
+          <div class="g-compact-row"><div class="g-icon-badge" style="width:34px;height:34px;"><i data-icon="user"></i></div><div><h4>Lead Qualification</h4><p>Capture leads and push them straight into your CRM.</p></div></div>
+          <div class="g-compact-row"><div class="g-icon-badge" style="width:34px;height:34px;"><i data-icon="clock"></i></div><div><h4>Appointment Booking</h4><p>Book and remind, without human intervention.</p></div></div>
+          <div class="g-compact-row"><div class="g-icon-badge" style="width:34px;height:34px;"><i data-icon="users"></i></div><div><h4>Team Notifications</h4><p>Instant alerts whenever something important happens.</p></div></div>
+          <div class="g-compact-row"><div class="g-icon-badge" style="width:34px;height:34px;"><i data-icon="settings"></i></div><div><h4>AI Personal Assistant</h4><p>Control workflows, databases, and APIs from WhatsApp.</p></div></div>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- ══════════════════ CODE EXAMPLE ══════════════════ -->
-  <section class="g-section">
-    <div class="container">
-      <div class="g-section-head"><div class="g-eyebrow">DEVELOPER-FIRST</div><h2>Simple, predictable REST calls</h2></div>
-      <div class="glass g-code" style="max-width:560px;">
+  <!-- ══════════════════ WHY CHOOSE — asymmetric editorial ══════════════════ -->
+  <section class="g-section" id="features">
+    <div class="container g-editorial">
+      <div class="g-editorial-lead">
+        <div class="g-eyebrow">WHY ADVIX-MD</div>
+        <h2 class="g-head-lg" style="margin-top:14px;">Built to get out of your way.</h2>
+        <p>No proprietary SDK, no vendor lock-in, no black box. Just a REST API and a webhook, running on infrastructure you control.</p>
+      </div>
+      <div class="g-list" data-reveal-group>
+        <div class="g-list-row"><div class="g-icon-badge"><i data-icon="link"></i></div><div class="body"><h3>One webhook</h3><p>Every incoming message becomes a single, structured event.</p></div></div>
+        <div class="g-list-row"><div class="g-icon-badge"><i data-icon="image"></i></div><div class="body"><h3>Media support</h3><p>Images, audio, documents, video, and contacts.</p></div></div>
+        <div class="g-list-row"><div class="g-icon-badge"><i data-icon="database"></i></div><div class="body"><h3>Session persistence</h3><p>Reconnects automatically after restarts with optional Postgres.</p></div></div>
+        <div class="g-list-row"><div class="g-icon-badge"><i data-icon="pulse"></i></div><div class="body"><h3>Fast delivery</h3><p>Low-latency message sending and receiving.</p></div></div>
+        <div class="g-list-row"><div class="g-icon-badge"><i data-icon="settings"></i></div><div class="body"><h3>REST API</h3><p>Simple endpoints designed for automation, not an SDK.</p></div></div>
+        <div class="g-list-row"><div class="g-icon-badge"><i data-icon="shield"></i></div><div class="body"><h3>Self-hosted</h3><p>Your server. Your data. Your control.</p></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════════════ API / CODE EXAMPLE ══════════════════ -->
+  <section class="g-section" id="api">
+    <div class="container g-editorial">
+      <div class="g-editorial-lead">
+        <div class="g-eyebrow">DEVELOPER-FIRST</div>
+        <h2 class="g-head-lg" style="margin-top:14px;">Simple, predictable REST calls.</h2>
+        <p>No SDK to install. One JSON body, one endpoint, one response — call it from anywhere that speaks HTTP.</p>
+        <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener" class="g-btn g-btn-ghost" style="margin-top:24px;">View API Reference<i data-icon="arrowRight"></i></a>
+      </div>
+      <div class="glass g-code g-reveal">
         <div class="g-code-bar"><span class="lbl">POST /send/text</span><span class="lbl">JSON</span></div>
         <pre>{
   <span class="k">"to"</span>: <span class="s">"254712345678"</span>,
   <span class="k">"text"</span>: <span class="s">"Hello from ADVIX-MD"</span>
 }</pre>
       </div>
-      <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener" class="g-btn g-btn-glass" style="margin-top:20px;">View API Reference</a>
     </div>
   </section>
 
-  <!-- ══════════════════ PERFORMANCE / TERMINAL ══════════════════ -->
+  <!-- ══════════════════ PRODUCTION READY ══════════════════ -->
   <section class="g-section">
-    <div class="container">
-      <div class="g-section-head"><div class="g-eyebrow">PRODUCTION READY</div><h2>Built for real workloads</h2></div>
-      <div class="g-hero-grid" style="grid-template-columns:1fr; gap:32px;">
-        <ul class="g-perf-list">
+    <div class="container g-editorial">
+      <div class="g-editorial-lead">
+        <div class="g-eyebrow">PRODUCTION READY</div>
+        <h2 class="g-head-lg" style="margin-top:14px;">Built for real workloads.</h2>
+        <ul class="g-perf-list" style="margin-top:24px;">
           <li><i data-icon="check" class="ic"></i>Webhook based</li>
           <li><i data-icon="check" class="ic"></i>Real-time delivery</li>
           <li><i data-icon="check" class="ic"></i>Multi-media support</li>
           <li><i data-icon="check" class="ic"></i>Stable sessions</li>
-          <li><i data-icon="check" class="ic"></i>JSON responses</li>
           <li><i data-icon="check" class="ic"></i>REST API</li>
           <li><i data-icon="check" class="ic"></i>Self-hosted</li>
           <li><i data-icon="check" class="ic"></i>Lightweight</li>
           <li><i data-icon="check" class="ic"></i>Open source</li>
         </ul>
-        <div class="glass g-terminal" style="justify-self:start;">
-          <div class="g-terminal-bar"><span></span><span></span><span></span></div>
-          <div class="g-terminal-body">
-            <div class="g-terminal-line"><i data-icon="check" class="check"></i><span class="txt">WhatsApp Connected</span></div>
-            <div class="g-terminal-line"><i data-icon="check" class="check"></i><span class="txt">Session Restored</span></div>
-            <div class="g-terminal-line"><i data-icon="check" class="check"></i><span class="txt">Incoming Message</span></div>
-            <div class="g-terminal-line"><i data-icon="check" class="check"></i><span class="txt">Webhook Triggered</span></div>
-            <div class="g-terminal-line"><i data-icon="check" class="check"></i><span class="txt">Response Sent</span></div>
-          </div>
+      </div>
+      <div class="glass g-terminal g-reveal" style="justify-self:start;">
+        <div class="g-terminal-bar"><span></span><span></span><span></span></div>
+        <div class="g-terminal-body">
+          <div class="g-terminal-line"><i data-icon="check" class="check"></i><span class="txt">WhatsApp Connected</span></div>
+          <div class="g-terminal-line"><i data-icon="check" class="check"></i><span class="txt">Session Restored</span></div>
+          <div class="g-terminal-line"><i data-icon="check" class="check"></i><span class="txt">Incoming Message</span></div>
+          <div class="g-terminal-line"><i data-icon="check" class="check"></i><span class="txt">Webhook Triggered</span></div>
+          <div class="g-terminal-line"><i data-icon="check" class="check"></i><span class="txt">Response Sent</span></div>
         </div>
       </div>
     </div>
   </section>
 
   <!-- ══════════════════ OPEN SOURCE ══════════════════ -->
-  <section class="g-section">
-    <div class="container">
-      <div class="glass" style="padding:40px 30px; text-align:center;">
-        <div class="g-eyebrow" style="margin:0 auto 16px;justify-content:center;">OPEN SOURCE</div>
-        <h2 style="font-size:clamp(22px,3.2vw,30px); max-width:36ch; margin:0 auto;">Inspect the code. Modify it. Deploy it yourself. No vendor lock-in.</h2>
-        <div class="g-oss-actions" style="justify-content:center;">
-          <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener" class="g-btn g-btn-signal"><i data-icon="star"></i>Star on GitHub</a>
-          <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener" class="g-btn g-btn-glass"><i data-icon="book"></i>Documentation</a>
-        </div>
+  <section class="g-section-tight">
+    <div class="container" style="text-align:center;">
+      <div class="g-eyebrow" style="margin:0 auto 18px;justify-content:center;">OPEN SOURCE</div>
+      <h2 class="g-head-lg" style="max-width:32ch;margin:0 auto;">Inspect the code. Modify it. Deploy it yourself.</h2>
+      <div class="g-hero-actions" style="justify-content:center;margin-top:28px;">
+        <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener" class="g-btn g-btn-signal"><i data-icon="star"></i>Star on GitHub</a>
+        <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener" class="g-btn g-btn-ghost"><i data-icon="book"></i>Documentation</a>
       </div>
     </div>
   </section>
@@ -395,8 +332,9 @@
   <!-- ══════════════════ FAQ ══════════════════ -->
   <section class="g-section" id="faq">
     <div class="container">
-      <div class="g-section-head"><div class="g-eyebrow">FAQ</div><h2>Common questions</h2></div>
-      <div class="glass" style="max-width:760px;">
+      <div class="g-eyebrow-block"><div class="g-eyebrow">FAQ</div></div>
+      <h2 class="g-head-lg">Common questions.</h2>
+      <div style="max-width:760px;margin-top:32px;">
         <div class="g-faq-item">
           <div class="g-faq-q">Can I self-host it?<i data-icon="chevronDown" class="g-faq-chev"></i></div>
           <div class="g-faq-a"><p>Yes — that's the whole point. Deploy it to your own server, VPS, or a free-tier host like Render. Your number, your data, your control.</p></div>
@@ -407,7 +345,7 @@
         </div>
         <div class="g-faq-item">
           <div class="g-faq-q">Do I have to use n8n?<i data-icon="chevronDown" class="g-faq-chev"></i></div>
-          <div class="g-faq-a"><p>Not at all. It's a plain REST API and webhook — use Make, Zapier, a Node/Python script, a browser extension, or anything that can send HTTP requests.</p></div>
+          <div class="g-faq-a"><p>Not at all. It's a plain REST API and webhook — use Make, Zapier, a script, or anything that can send HTTP requests.</p></div>
         </div>
         <div class="g-faq-item">
           <div class="g-faq-q">Can I send images?<i data-icon="chevronDown" class="g-faq-chev"></i></div>
@@ -415,7 +353,7 @@
         </div>
         <div class="g-faq-item">
           <div class="g-faq-q">Can I use AI?<i data-icon="chevronDown" class="g-faq-chev"></i></div>
-          <div class="g-faq-a"><p>Absolutely. Connect OpenAI, Claude, Gemini, Groq, Ollama, or any HTTP API from whatever platform is receiving the webhook.</p></div>
+          <div class="g-faq-a"><p>Absolutely. Connect OpenAI, Claude, Gemini, Groq, Ollama, or any HTTP API from whatever platform receives the webhook.</p></div>
         </div>
         <div class="g-faq-item">
           <div class="g-faq-q">Does it expose REST APIs?<i data-icon="chevronDown" class="g-faq-chev"></i></div>
@@ -426,28 +364,58 @@
   </section>
 
   <!-- ══════════════════ FINAL CTA ══════════════════ -->
-  <section class="g-section">
+  <section class="g-section" style="text-align:center;">
     <div class="container">
-      <div class="glass glass-glow" style="padding:48px 30px; text-align:center;">
-        <h2 style="font-size:clamp(24px,4vw,36px); max-width:22ch; margin:0 auto 14px;">Ready to automate WhatsApp?</h2>
-        <p style="max-width:52ch; margin:0 auto 26px;">Deploy ADVIX-MD and start building AI agents, customer support bots, notifications, and workflow automations today.</p>
-        <div class="g-oss-actions" style="justify-content:center;">
-          <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener" class="g-btn g-btn-signal">Deploy Now<i data-icon="arrowRight"></i></a>
-          <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener" class="g-btn g-btn-glass">Read Documentation</a>
-        </div>
-      </div>
+      <h2 class="g-head-lg" style="max-width:20ch;margin:0 auto 16px;">Ready to automate WhatsApp?</h2>
+      <p style="max-width:48ch;margin:0 auto 30px;font-size:15px;">Deploy ADVIX-MD and start building AI agents, customer support bots, and workflow automations today.</p>
+      <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener" class="g-btn g-btn-signal">Deploy Now<i data-icon="arrowRight"></i></a>
     </div>
   </section>
 </main>
 
 <footer class="g-footer">
-  <div class="g-foot-bar glass">
-    <div class="g-foot-status"><span class="g-dot" id="healthDot"></span><span id="healthTxt">Checking system status…</span></div>
-    <div class="g-foot-links"><a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener">GitHub</a><a href="/login">Login</a></div>
+  <div class="g-foot-grid">
+    <div>
+      <div class="g-foot-brand">
+        <svg viewBox="0 0 64 64"><rect x="2" y="2" width="60" height="60" rx="17" fill="#25D366"/><path d="M14 17h36a3 3 0 0 1 3 3v19a3 3 0 0 1-3 3H27l-8 6.5V42h-5a3 3 0 0 1-3-3V20a3 3 0 0 1 3-3z" fill="#F2FBF7"/><circle cx="27" cy="29.5" r="2.6" fill="#07352B"/><circle cx="39" cy="29.5" r="2.6" fill="#07352B"/><rect x="25" y="35.5" width="16" height="2.6" rx="1.3" fill="#07352B"/></svg>
+        <span class="g-brand-name">ADVIX-MD</span>
+      </div>
+      <p class="g-foot-tag">Open source WhatsApp automation gateway for developers.</p>
+      <div class="g-foot-social">
+        <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener" aria-label="GitHub"><i data-icon="externalLink"></i></a>
+      </div>
+    </div>
+    <div class="g-foot-col">
+      <h4>Product</h4>
+      <a href="#use-cases">Use Cases</a>
+      <a href="#features">Features</a>
+      <a href="#api">API</a>
+    </div>
+    <div class="g-foot-col">
+      <h4>Resources</h4>
+      <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener">Documentation</a>
+      <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener">API Reference</a>
+      <a href="#faq">FAQ</a>
+    </div>
+    <div class="g-foot-col">
+      <h4>Project</h4>
+      <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener">GitHub</a>
+      <a href="/login">Login</a>
+    </div>
+  </div>
+  <div class="g-foot-bottom">
+    <span id="healthTxt2" style="display:flex;align-items:center;gap:8px;"><span class="g-dot" id="healthDot"></span><span id="healthTxt">Checking system status…</span></span>
+    <span>Open source, self-hosted, and yours to run.</span>
   </div>
 </footer>
 
-<a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener" class="g-btn g-btn-signal g-sticky-cta" id="stickyCta">Deploy in Minutes<i data-icon="arrowRight"></i></a>
+<nav class="glass g-bottom-nav">
+  <a class="g-bn-item active" data-section="hero" href="#hero"><i data-icon="grid"></i>Home</a>
+  <a class="g-bn-item" data-section="use-cases" href="#use-cases"><i data-icon="message"></i>Use Cases</a>
+  <a class="g-bn-item" data-section="features" href="#features"><i data-icon="pulse"></i>Features</a>
+  <a class="g-bn-item" data-section="api" href="#api"><i data-icon="link"></i>API</a>
+  <a class="g-bn-item" data-section="faq" href="#faq"><i data-icon="book"></i>FAQ</a>
+</nav>
 
 <script src="/assets/js/icons.js"></script>
 <script src="/assets/js/landing.js"></script>
