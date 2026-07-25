@@ -90,6 +90,36 @@ document.querySelectorAll('.g-faq-item').forEach(item => {
   step();
 })();
 
+// ── Copy-to-clipboard (deploy terminal command) ──
+document.querySelectorAll('.g-copy-btn[data-copy]').forEach(btn => {
+  btn.addEventListener('click', async () => {
+    const text = btn.getAttribute('data-copy');
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } catch {}
+      document.body.removeChild(ta);
+    }
+    btn.classList.add('copied');
+    btn.innerHTML = '';
+    const i = document.createElement('i');
+    i.setAttribute('data-icon', 'check');
+    btn.appendChild(i);
+    advixHydrateIcons(btn);
+    setTimeout(() => {
+      btn.classList.remove('copied');
+      btn.innerHTML = '';
+      const i2 = document.createElement('i');
+      i2.setAttribute('data-icon', 'copy');
+      btn.appendChild(i2);
+      advixHydrateIcons(btn);
+    }, 1600);
+  });
+});
+
 // ── Animated first-person demo chat ──────────────────────────────────
 (function(){
   const b1 = document.getElementById('demoB1');

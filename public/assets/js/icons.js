@@ -48,6 +48,12 @@ window.ADVIX_ICONS = {
   brain:       '<path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 2.8V12a3 3 0 0 0 2 2.8V17a3 3 0 0 0 3 3h1V4z"/><path d="M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 2.8V12a3 3 0 0 1-2 2.8V17a3 3 0 0 1-3 3h-1V4z"/><line x1="12" y1="4" x2="12" y2="20"/>',
   star:        '<polygon points="12,3 14.7,9 21,9.8 16.3,14 17.7,20.2 12,17 6.3,20.2 7.7,14 3,9.8 9.3,9"/>',
   user:        '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-4 3-6.5 7-6.5s7 2.5 7 6.5"/>',
+  terminal:    '<rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="7,9 11,12 7,15"/><line x1="12" y1="15" x2="17" y2="15"/>',
+  globe:       '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><line x1="3" y1="12" x2="21" y2="12"/>',
+  layers:      '<polygon points="12,3 21,8 12,13 3,8"/><polyline points="3,13 12,18 21,13"/><polyline points="3,17.5 12,22.5 21,17.5"/>',
+  gitBranch:   '<line x1="7" y1="3" x2="7" y2="15"/><circle cx="7" cy="18" r="2.2"/><circle cx="7" cy="6" r="2.2"/><circle cx="17" cy="9" r="2.2"/><path d="M17 11.2V13a4 4 0 0 1-4 4H9.2"/>',
+  download:    '<path d="M12 3v13"/><polyline points="7,11 12,16 17,11"/><path d="M4 18v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/>',
+  package:     '<path d="M12 3 20 7.5V16.5L12 21 4 16.5V7.5Z"/><polyline points="4,7.5 12,12 20,7.5"/><line x1="12" y1="12" x2="12" y2="21"/>',
 };
 
 function advixHydrateIcons(root){
