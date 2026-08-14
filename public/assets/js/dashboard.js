@@ -36,13 +36,14 @@ async function withLoading(btn, run, loadingLabel) {
 }
 
 // ── tabs ────────────────────────────────────────────────────────────
-const TABS = ['overview','pairing','chats','contacts','groups','status','docs','settings'];
+const TABS = ['overview','sessions','chats','contacts','groups','status','docs','settings'];
 function activateTab(name) {
   if (!TABS.includes(name)) name = 'overview';
   document.querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el.getAttribute('data-pane') === name));
   document.querySelectorAll('.sidebar a, .mobilenav a').forEach(el => el.classList.toggle('active', el.getAttribute('data-tab') === name));
   history.replaceState(null, '', `?tab=${name}`);
   if (name === 'overview') loadOverview();
+  if (name === 'sessions') { showSessionsList(); loadSessions(); }
   if (name === 'chats')    loadChats();
   if (name === 'contacts') loadContacts();
   if (name === 'docs')     renderDocs();
@@ -111,7 +112,104 @@ document.getElementById('waLogoutBtn').addEventListener('click', (e) => {
   }, 'Logging out…');
 });
 
-// ── PAIRING ─────────────────────────────────────────────────────────
+// ── SESSIONS ────────────────────────────────────────────────────────
+let currentPairSession = 'default';
+function pairUrl(suffix) {
+  return currentPairSession === 'default' ? `/pair${suffix}` : `/sessions/${encodeURIComponent(currentPairSession)}/pair${suffix}`;
+}
+function showSessionsList() {
+  document.getElementById('sessionsListView').style.display = '';
+  document.getElementById('sessionsPairView').style.display = 'none';
+  clearInterval(pairTimerInt);
+}
+function showSessionsPairView(sessionName) {
+  currentPairSession = sessionName;
+  document.getElementById('pairSessionLabel').textContent = sessionName;
+  document.getElementById('sessionsListView').style.display = 'none';
+  document.getElementById('sessionsPairView').style.display = '';
+  document.getElementById('pairPhone').value = '';
+  document.getElementById('pairErr1').style.display = 'none';
+  showPairStep(1);
+}
+
+function sessionStatusBadge(status) {
+  const cls = status === 'connected' ? 'badge-privilege' : status === 'connecting' ? 'badge-mute' : 'badge-danger';
+  return `<span class="badge ${cls}">${status}</span>`;
+}
+
+function renderSessions(data) {
+  const root = document.getElementById('sessionsList');
+  document.getElementById('maxSessionsLabel').textContent = data.maxSessions;
+  const atCap = data.sessions.length >= data.maxSessions;
+  document.getElementById('addSessionCard').style.display = atCap ? 'none' : '';
+
+  root.innerHTML = data.sessions.map(s => {
+    const sub = [s.phoneNumber, s.isDefault ? '(webhook via WEBHOOK_URL env)' : (s.webhookUrl || 'no webhook set')].filter(Boolean).join(' · ');
+    const pairBtn = s.status === 'connected'
+      ? `<button class="btn btn-ghost btn-sm" data-repair="${s.name}">Re-pair</button>`
+      : `<button class="btn btn-privilege btn-sm" data-pair="${s.name}">Pair</button>`;
+    const deleteBtn = s.isDefault ? '' : `<button class="btn btn-danger btn-sm" data-delete="${s.name}">Delete</button>`;
+    const editBtn = s.isDefault ? '' : `<button class="btn btn-ghost btn-sm" data-edit="${s.name}" data-current="${s.webhookUrl || ''}">Edit webhook</button>`;
+    return `<div class="list-item">
+      <div class="avatar"><i data-icon="smartphone"></i></div>
+      <div class="meta"><div class="name">${escapeHtml(s.name)} ${sessionStatusBadge(s.status)}</div><div class="sub">${escapeHtml(sub)}</div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">${pairBtn}${editBtn}${deleteBtn}</div>
+    </div>`;
+  }).join('');
+  advixHydrateIcons(root);
+
+  root.querySelectorAll('[data-pair],[data-repair]').forEach(btn => {
+    btn.addEventListener('click', () => showSessionsPairView(btn.getAttribute('data-pair') || btn.getAttribute('data-repair')));
+  });
+  root.querySelectorAll('[data-delete]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      const name = btn.getAttribute('data-delete');
+      if (!confirm(`Delete session "${name}"? This disconnects it and removes its credentials.`)) return;
+      withLoading(e.currentTarget, async () => {
+        const d = await apiDelete(`/sessions/${encodeURIComponent(name)}`);
+        advixToast(d.success ? 'Session deleted.' : (d.error || 'Failed.'), d.success ? 'ok' : 'err');
+        if (d.success) loadSessions();
+      }, 'Deleting…');
+    });
+  });
+  root.querySelectorAll('[data-edit]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const name = btn.getAttribute('data-edit');
+      const current = btn.getAttribute('data-current');
+      const next = prompt(`New webhook URL for "${name}":`, current);
+      if (next === null) return;
+      apiPut(`/sessions/${encodeURIComponent(name)}`, { webhookUrl: next }).then(d => {
+        advixToast(d.success ? 'Webhook updated.' : (d.error || 'Failed.'), d.success ? 'ok' : 'err');
+        if (d.success) loadSessions();
+      });
+    });
+  });
+}
+
+async function loadSessions() {
+  document.getElementById('sessionsList').innerHTML = '<div class="list-empty">Loading…</div>';
+  const d = await api('/sessions');
+  if (!d.success) { document.getElementById('sessionsList').innerHTML = `<div class="list-empty">${escapeHtml(d.error || 'Failed to load sessions.')}</div>`; return; }
+  renderSessions(d);
+}
+
+document.getElementById('addSessionBtn').addEventListener('click', (e) => withLoading(e.currentTarget, async () => {
+  const name = document.getElementById('newSessionName').value.trim();
+  const webhookUrl = document.getElementById('newSessionWebhook').value.trim();
+  const out = document.getElementById('addSessionOut');
+  out.textContent = '';
+  if (!name) { advixToast('Enter a session name.', 'err'); return; }
+  const d = await apiPost('/sessions', { name, webhookUrl });
+  if (!d.success) { out.innerHTML = `<span style="color:var(--danger)">${escapeHtml(d.error || 'Failed.')}</span>`; return; }
+  advixToast('Session added — pair it below.', 'ok');
+  document.getElementById('newSessionName').value = '';
+  document.getElementById('newSessionWebhook').value = '';
+  await loadSessions();
+}, 'Adding…'));
+
+document.getElementById('pairBackToListBtn').addEventListener('click', showSessionsList);
+
+// ── PAIRING (scoped to currentPairSession — 'default' or any named one) ─
 let pairTimerInt = null;
 function showPairStep(n) {
   document.querySelectorAll('.pair-step').forEach(el => el.classList.remove('active'));
@@ -136,7 +234,7 @@ document.getElementById('pairGenBtn').addEventListener('click', (e) => withLoadi
     errEl.style.display = 'block';
     return;
   }
-  const d = await apiPost('/pair/code', { phone });
+  const d = await apiPost(pairUrl('/code'), { phone });
   if (!d.success) { errEl.textContent = d.error || 'Failed to generate code.'; errEl.style.display = 'block'; return; }
   document.getElementById('pairCode').textContent = d.code;
   showPairStep(2);
@@ -154,14 +252,15 @@ async function pollPairStatus() {
   if (pairPollActive) return;
   pairPollActive = true;
   const iv = setInterval(async () => {
-    const d = await api('/pair/status');
+    const d = await api(pairUrl('/status'));
     if (d.status === 'connected') {
       clearInterval(iv); pairPollActive = false; clearInterval(pairTimerInt);
-      const sid = await api('/pair/session');
+      const sid = await api(pairUrl('/session'));
       if (sid.success) {
         document.getElementById('sidText').textContent = sid.sessionId;
         showPairStep(3);
         pollTopStatus();
+        loadSessions();
       }
     }
   }, 3000);
