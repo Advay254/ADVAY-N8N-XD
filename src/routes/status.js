@@ -1,15 +1,19 @@
 'use strict';
 
-const router  = require('express').Router();
+// [PATCH] mergeParams:true — mounted at both /status (default) and
+// /sessions/:name/status (any named session).
+const router  = require('express').Router({ mergeParams: true });
 const multer  = require('multer');
 const chalk   = require('chalk');
 const setting = require('../../setting');
-const { getSock }         = require('../connection');
-const { checkConnection } = require('../middleware');
+const { getSock }                         = require('../connection');
+const { checkConnection, resolveSession } = require('../middleware'); // [PATCH]
 const { normalizeJid }    = require('../utils');
 
 const upload     = multer({ storage: multer.memoryStorage(), limits: { fileSize: setting.MAX_MEDIA_MB * 1024 * 1024, files: 1 } });
 const STATUS_JID = 'status@broadcast';
+
+router.use(resolveSession); // [PATCH]
 
 // [PATCH] ── Read-receipts privacy check ──────────────────────────────
 // Root cause of "view/react on statuses silently do nothing": WhatsApp's
@@ -29,13 +33,17 @@ const STATUS_JID = 'status@broadcast';
 // HTTP call to /status/view or /status/react returns 200 either way. This
 // helper surfaces that state directly in the response instead of leaving
 // it invisible.
-let cachedReadReceipts = null;
-async function checkReadReceipts(force = false) {
+// [PATCH] Multi-session: this is now a per-session cache (Map), since each
+// WhatsApp account has its own independent Read Receipts privacy setting —
+// a single shared variable would leak one session's setting onto another.
+const readReceiptsCache = new Map();
+async function checkReadReceipts(sessionName, force = false) {
   try {
-    if (cachedReadReceipts && !force) return cachedReadReceipts;
-    const settings = await getSock().fetchPrivacySettings(force);
-    cachedReadReceipts = settings?.readreceipts || 'unknown';
-    return cachedReadReceipts;
+    if (readReceiptsCache.has(sessionName) && !force) return readReceiptsCache.get(sessionName);
+    const settings = await getSock(sessionName).fetchPrivacySettings(force);
+    const value = settings?.readreceipts || 'unknown';
+    readReceiptsCache.set(sessionName, value);
+    return value;
   } catch (e) {
     console.error(chalk.red('⚠️  Could not fetch privacy settings:'), e.message);
     return 'unknown';
@@ -48,12 +56,12 @@ const READ_RECEIPTS_WARNING =
   'statuses will appear to succeed here but never show up for them. Turn on ' +
   'Settings → Privacy → Read Receipts on the connected phone (this also ' +
   'affects normal chat read receipts, it isn\'t status-specific), or call ' +
-  'POST /status/privacy/read-receipts to enable it from here.';
+  'POST .../status/privacy/read-receipts to enable it from here.';
 
 // GET /status/privacy — check whether read receipts are actually on.
 router.get('/privacy', checkConnection, async (req, res) => {
   try {
-    const readReceipts = await checkReadReceipts(true);
+    const readReceipts = await checkReadReceipts(req.sessionName, true);
     const enabled = readReceipts === 'all';
     res.json({
       success: true,
@@ -75,8 +83,8 @@ router.get('/privacy', checkConnection, async (req, res) => {
 router.post('/privacy/read-receipts', checkConnection, async (req, res) => {
   try {
     const { enabled = true } = req.body;
-    await getSock().updateReadReceiptsPrivacy(enabled ? 'all' : 'none');
-    const readReceipts = await checkReadReceipts(true);
+    await getSock(req.sessionName).updateReadReceiptsPrivacy(enabled ? 'all' : 'none');
+    const readReceipts = await checkReadReceipts(req.sessionName, true);
     console.log(chalk.green(`✅ Read receipts privacy set to "${readReceipts}".`));
     res.json({ success: true, readReceipts });
   } catch (e) {
@@ -89,7 +97,7 @@ router.post('/text', checkConnection, async (req, res) => {
   try {
     const { text, backgroundColor = '#075E54', font = 0 } = req.body;
     if (!text) return res.status(400).json({ success: false, error: '`text` is required.' });
-    const result = await getSock().sendMessage(STATUS_JID, { text, backgroundColor, font: parseInt(font,10)||0 });
+    const result = await getSock(req.sessionName).sendMessage(STATUS_JID, { text, backgroundColor, font: parseInt(font,10)||0 });
     console.log(chalk.green('✅ Status text posted:'), result.key.id);
     res.json({ success: true, messageId: result.key.id });
   } catch (e) {
@@ -103,7 +111,7 @@ router.post('/image', checkConnection, upload.single('file'), async (req, res) =
     const { url, caption = '' } = req.body;
     if (!req.file && !url) return res.status(400).json({ success: false, error: 'Provide `file` or `url`.' });
     const content = req.file ? { image: req.file.buffer, caption } : { image: { url }, caption };
-    const result  = await getSock().sendMessage(STATUS_JID, content);
+    const result  = await getSock(req.sessionName).sendMessage(STATUS_JID, content);
     console.log(chalk.green('✅ Status image posted:'), result.key.id);
     res.json({ success: true, messageId: result.key.id });
   } catch (e) {
@@ -117,7 +125,7 @@ router.post('/video', checkConnection, upload.single('file'), async (req, res) =
     const { url, caption = '' } = req.body;
     if (!req.file && !url) return res.status(400).json({ success: false, error: 'Provide `file` or `url`.' });
     const content = req.file ? { video: req.file.buffer, caption } : { video: { url }, caption };
-    const result  = await getSock().sendMessage(STATUS_JID, content);
+    const result  = await getSock(req.sessionName).sendMessage(STATUS_JID, content);
     console.log(chalk.green('✅ Status video posted:'), result.key.id);
     res.json({ success: true, messageId: result.key.id });
   } catch (e) {
@@ -131,8 +139,8 @@ router.post('/react', checkConnection, async (req, res) => {
     const { statusOwnerJid, messageId, emoji } = req.body;
     if (!statusOwnerJid || !messageId || !emoji)
       return res.status(400).json({ success: false, error: '`statusOwnerJid`, `messageId`, and `emoji` are required.' });
-    await getSock().sendMessage(STATUS_JID, { react: { text: emoji, key: { remoteJid: STATUS_JID, id: messageId, participant: normalizeJid(statusOwnerJid) } } });
-    const readReceipts = await checkReadReceipts();
+    await getSock(req.sessionName).sendMessage(STATUS_JID, { react: { text: emoji, key: { remoteJid: STATUS_JID, id: messageId, participant: normalizeJid(statusOwnerJid) } } });
+    const readReceipts = await checkReadReceipts(req.sessionName);
     const warning = readReceipts !== 'all' ? READ_RECEIPTS_WARNING : undefined;
     if (warning) console.warn(chalk.yellow('⚠️  /status/react succeeded but read receipts are off — the reaction likely will not be visible.'));
     else console.log(chalk.green(`✅ Reacted ${emoji} to status ${messageId} from ${statusOwnerJid}.`));
@@ -143,13 +151,13 @@ router.post('/react', checkConnection, async (req, res) => {
   }
 });
 
-router.post('/view', checkConnection, async (req, res) => { // [PATCH]
+router.post('/view', checkConnection, async (req, res) => {
   try {
     const { messageId, participant } = req.body;
     if (!messageId || !participant)
       return res.status(400).json({ success: false, error: '`messageId` and `participant` are required.' });
-    await getSock().readMessages([{ remoteJid: STATUS_JID, id: messageId, fromMe: false, participant: normalizeJid(participant) }]);
-    const readReceipts = await checkReadReceipts();
+    await getSock(req.sessionName).readMessages([{ remoteJid: STATUS_JID, id: messageId, fromMe: false, participant: normalizeJid(participant) }]);
+    const readReceipts = await checkReadReceipts(req.sessionName);
     const warning = readReceipts !== 'all' ? READ_RECEIPTS_WARNING : undefined;
     if (warning) console.warn(chalk.yellow('⚠️  /status/view succeeded but read receipts are off — the view will not be visible to them.'));
     else console.log(chalk.green(`✅ Viewed status ${messageId} from ${participant}.`));
@@ -165,8 +173,8 @@ router.post('/like', checkConnection, async (req, res) => {
     const { statusOwnerJid, messageId } = req.body;
     if (!statusOwnerJid || !messageId)
       return res.status(400).json({ success: false, error: '`statusOwnerJid` and `messageId` are required.' });
-    await getSock().sendMessage(STATUS_JID, { react: { text: '❤️', key: { remoteJid: STATUS_JID, id: messageId, participant: normalizeJid(statusOwnerJid) } } });
-    const readReceipts = await checkReadReceipts();
+    await getSock(req.sessionName).sendMessage(STATUS_JID, { react: { text: '❤️', key: { remoteJid: STATUS_JID, id: messageId, participant: normalizeJid(statusOwnerJid) } } });
+    const readReceipts = await checkReadReceipts(req.sessionName);
     const warning = readReceipts !== 'all' ? READ_RECEIPTS_WARNING : undefined;
     if (warning) console.warn(chalk.yellow('⚠️  /status/like succeeded but read receipts are off — the like likely will not be visible.'));
     else console.log(chalk.green(`✅ Liked status ${messageId} from ${statusOwnerJid}.`));
@@ -183,7 +191,7 @@ router.post('/reply', checkConnection, async (req, res) => {
     if (!statusOwnerJid || !messageId || !text)
       return res.status(400).json({ success: false, error: '`statusOwnerJid`, `messageId`, and `text` are required.' });
     const ownerJid = normalizeJid(statusOwnerJid);
-    const result   = await getSock().sendMessage(ownerJid, { text, contextInfo: { stanzaId: messageId, participant: ownerJid, remoteJid: STATUS_JID, quotedMessage: { conversation: '' } } });
+    const result   = await getSock(req.sessionName).sendMessage(ownerJid, { text, contextInfo: { stanzaId: messageId, participant: ownerJid, remoteJid: STATUS_JID, quotedMessage: { conversation: '' } } });
     console.log(chalk.green('✅ Status reply sent:'), result.key.id);
     res.json({ success: true, messageId: result.key.id });
   } catch (e) {

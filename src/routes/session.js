@@ -38,6 +38,7 @@ router.get('/session', requireAdminOrApiKey, async (req, res) => {
           botName:           setting.BOT_NAME,
           baseUrl:           setting.BASE_URL,
           ownerNumber:       setting.OWNER_NUMBER || null,
+          maxSessions:       setting.MAX_SESSIONS, // [PATCH]
           webhookConfigured: !!setting.WEBHOOK_URL,
           databaseEnabled:   isDbEnabled(),
         },
@@ -51,8 +52,12 @@ router.post('/session/logout', requireAdminOrApiKey, async (req, res) => {
     const { getSock } = require('../connection');
     const sock = getSock();
     if (sock) await sock.logout().catch(() => null);
-    if (isDbEnabled()) {                          // [PATCH]
-      await pool.query('DELETE FROM wa_auth_state');
+    if (isDbEnabled()) {
+      // [PATCH] Scoped to 'default' only — this previously wiped the ENTIRE
+      // wa_auth_state table, which would have destroyed every other
+      // session's credentials too. This route only ever means "default"
+      // (it's mounted unscoped), so it must only ever touch 'default'.
+      await pool.query('DELETE FROM wa_auth_state WHERE session_name = $1', ['default']);
     } else {
       await fs.emptyDir(SESSION_DIR);
     }
