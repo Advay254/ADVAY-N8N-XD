@@ -24,6 +24,9 @@ const setting = {
   // handed to every n8n workflow that just needs to send messages.
   ADMIN_USERNAME:        process.env.ADMIN_USERNAME         || '',
   ADMIN_PASSWORD:        process.env.ADMIN_PASSWORD         || '',
+  // [PATCH] Multi-session cap — "default" counts as one of these slots,
+  // so MAX_SESSIONS=3 means default + up to 2 additional named sessions.
+  MAX_SESSIONS:          parseInt(process.env.MAX_SESSIONS || '3', 10),
 };
 
 module.exports = setting;
