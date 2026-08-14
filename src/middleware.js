@@ -32,9 +32,19 @@ function requireAdminPage(req, res, next) {
   return res.redirect('/login');
 }
 
+// [PATCH] Resolves req.sessionName from the :name route param when mounted
+// at /sessions/:name/..., defaulting to 'default' for the existing
+// unscoped mount points (e.g. plain /send, /chats). Must run before
+// checkConnection (and before route handlers that read req.sessionName)
+// on any router mounted both ways.
+function resolveSession(req, res, next) {
+  req.sessionName = req.params.name || 'default';
+  next();
+}
+
 function checkConnection(req, res, next) {
   const { getConnectionStatus } = require('./connection');
-  const { status } = getConnectionStatus();
+  const { status } = getConnectionStatus(req.sessionName || 'default');
   if (status !== 'connected') {
     return res.status(503).json({
       success: false,
@@ -45,4 +55,4 @@ function checkConnection(req, res, next) {
   next();
 }
 
-module.exports = { authMiddleware, requireAdminOrApiKey, requireAdminPage, checkConnection };
+module.exports = { authMiddleware, requireAdminOrApiKey, requireAdminPage, checkConnection, resolveSession };

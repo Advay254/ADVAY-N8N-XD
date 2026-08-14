@@ -17,25 +17,53 @@ const chalk     = require('chalk');
 const { handleEvents }           = require('./handler');
 const { bindToSock, getMessage } = require('./store');
 const setting                    = require('../setting');
-const { pool, isDbEnabled }      = require('./db/pool');        // [PATCH]
-const { usePostgresAuthState }   = require('./db/authState');   // [PATCH]
+const { pool, isDbEnabled }      = require('./db/pool');
+const { usePostgresAuthState }   = require('./db/authState');
+const { DEFAULT_SESSION, listNamedSessions, updateNamedSession } = require('./db/sessions'); // [PATCH]
 
 const SESSION_DIR   = path.join(__dirname, '../session');
 const CREDS_PATH    = path.join(SESSION_DIR, 'creds.json');
 const MAX_RECONNECT = 10;
 
-// Pairing-code only — no QR support. state.status is one of:
+// [PATCH] Multi-session support — one entry per connected WhatsApp account.
+// "default" is always the env-driven session (SESSION_ID/WEBHOOK_URL);
+// every exported function below defaults its sessionName param to it, so
+// every existing call site (send.js, chats.js, pair.js, etc.) keeps working
+// completely unchanged for anyone not using additional sessions.
+// Pairing-code only — no QR support. Each session's status is one of:
 // 'disconnected' | 'connecting' | 'connected'
-const state = {
-  sock:            null,
-  status:          'disconnected',
-  user:            null,
-  reconnectCount:  0,
-  socketCreatedAt: 0,
-};
+const sessions = new Map();
 
-function getSock()             { return state.sock; }
-function getConnectionStatus() { return { status: state.status, user: state.user }; }
+function getState(sessionName) {
+  if (!sessions.has(sessionName)) {
+    sessions.set(sessionName, {
+      sock:            null,
+      status:          'disconnected',
+      user:            null,
+      reconnectCount:  0,
+      socketCreatedAt: 0,
+    });
+  }
+  return sessions.get(sessionName);
+}
+
+function getSock(sessionName = DEFAULT_SESSION)             { return getState(sessionName).sock; }
+function getConnectionStatus(sessionName = DEFAULT_SESSION) {
+  const s = getState(sessionName);
+  return { status: s.status, user: s.user };
+}
+
+// [PATCH] Live status for every session currently tracked in memory — used
+// by the dashboard's Sessions tab to merge with the persisted wa_sessions
+// registry (registry has webhook_url/phone_number; this has the real-time
+// connection state).
+function getAllLiveStatuses() {
+  const out = {};
+  for (const [name, s] of sessions.entries()) {
+    out[name] = { status: s.status, user: s.user };
+  }
+  return out;
+}
 
 /**
  * hasCredentials() checks creds.registered — NOT creds.me, and not just file
@@ -52,18 +80,22 @@ function getConnectionStatus() { return { status: state.status, user: state.user
  * own handling of a genuine, server-confirmed pairing response — that's
  * the one real signal.
  */
-async function hasCredentials() {
-  // [PATCH] DB-backed check — mirrors the exact same registered:true signal,
-  // just read from wa_auth_state instead of creds.json.
+async function hasCredentials(sessionName = DEFAULT_SESSION) {
+  // DB-backed check — mirrors the exact same registered:true signal, just
+  // read from wa_auth_state instead of creds.json. [PATCH] now scoped per
+  // session so checking one session's credentials can never be fooled by
+  // another session's row.
   if (isDbEnabled()) {
     try {
-      const res = await pool.query('SELECT value FROM wa_auth_state WHERE key = $1', ['creds']);
+      const res = await pool.query('SELECT value FROM wa_auth_state WHERE session_name = $1 AND key = $2', [sessionName, 'creds']);
       if (!res.rows.length) return false;
       return res.rows[0].value?.registered === true;
     } catch {
       return false;
     }
   }
+  // File-based path only ever applies to the default session — named
+  // sessions require DATABASE_URL by design (enforced at creation time).
   try {
     if (!fs.existsSync(CREDS_PATH)) return false;
     const creds = JSON.parse(fs.readFileSync(CREDS_PATH, 'utf8'));
@@ -98,22 +130,25 @@ async function fetchVersion() {
   }
 }
 
-async function connectToWhatsApp() {
+async function connectToWhatsApp(sessionName = DEFAULT_SESSION) {
+  const state = getState(sessionName);
+  const label = sessionName === DEFAULT_SESSION ? '' : ` [${sessionName}]`;
+
   // ── Reentrancy guard ──────────────────────────────────────────────
   // If a socket is already active or starting up, reuse it instead of
   // creating a second one — avoids two callers racing to read/write
-  // creds.json and negotiate with WhatsApp under the same identity.
+  // creds under the same identity.
   if (state.status === 'connecting') {
-    console.log(chalk.yellow('⏳ A connection attempt is already active — reusing it.'));
+    console.log(chalk.yellow(`⏳ A connection attempt is already active${label} — reusing it.`));
     return state.sock;
   }
 
   state.status = 'connecting';
-  console.log(chalk.blue('🔄 Connecting to WhatsApp…'));
+  console.log(chalk.blue(`🔄 Connecting to WhatsApp${label}…`));
 
   const version                         = await fetchVersion();
-  const { state: authState, saveCreds } = isDbEnabled()               // [PATCH]
-    ? await usePostgresAuthState(pool)
+  const { state: authState, saveCreds } = isDbEnabled()
+    ? await usePostgresAuthState(pool, sessionName)   // [PATCH] scoped per session
     : await useMultiFileAuthState(SESSION_DIR);
   // TEMPORARY: debug-level logging so we can see WhatsApp's actual raw
   // protocol responses during the handshake/pairing exchange, instead of
@@ -184,8 +219,8 @@ async function connectToWhatsApp() {
   state.socketCreatedAt = Date.now();
 
   sock.ev.on('creds.update', saveCreds);
-  bindToSock(sock);
-  handleEvents(sock);
+  bindToSock(sock, sessionName); // [PATCH]
+  handleEvents(sock, sessionName); // [PATCH]
 
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect } = update;
@@ -199,47 +234,53 @@ async function connectToWhatsApp() {
         name:  sock.user.name || '',
         phone: sock.user.id.split(':')[0],
       };
-      console.log(chalk.green(`✅ WhatsApp connected — ${state.user.name} (${state.user.phone})`));
+      console.log(chalk.green(`✅ WhatsApp connected${label} — ${state.user.name} (${state.user.phone})`));
+      if (sessionName !== DEFAULT_SESSION && isDbEnabled()) { // [PATCH]
+        await updateNamedSession(sessionName, { status: 'connected', phoneNumber: state.user.phone }).catch(() => null);
+      }
     }
 
     if (connection === 'close') {
       state.status = 'disconnected';
       state.sock   = null;
+      if (sessionName !== DEFAULT_SESSION && isDbEnabled()) { // [PATCH]
+        await updateNamedSession(sessionName, { status: 'disconnected' }).catch(() => null);
+      }
 
       const code      = lastDisconnect?.error?.output?.statusCode;
       const loggedOut = code === DisconnectReason.loggedOut || code === 401;
 
       if (loggedOut) {
-        if (!(await hasCredentials())) {
-          console.log(chalk.yellow('⚠️  WhatsApp rejected connection (not yet paired).'));
-          console.log(chalk.cyan(`   Open ${setting.BASE_URL}/pair to start a fresh session.`));
+        if (!(await hasCredentials(sessionName))) {
+          console.log(chalk.yellow(`⚠️  WhatsApp rejected connection${label} (not yet paired).`));
+          console.log(chalk.cyan(`   Open ${setting.BASE_URL}/dashboard to start a fresh session.`));
         } else {
-          console.log(chalk.red('❌ Logged out by WhatsApp. Update SESSION_ID and restart.'));
+          console.log(chalk.red(`❌ Logged out by WhatsApp${label}. Re-pair from the dashboard.`));
         }
         return;
       }
 
       // Never auto-reconnect before pairing is complete.
       // Repeated unauthenticated connections trigger WA 401 bans.
-      if (!(await hasCredentials())) {
-        console.log(chalk.yellow('⚠️  Connection dropped before pairing was completed.'));
-        console.log(chalk.cyan(`   Open ${setting.BASE_URL}/pair and click "Generate code" to try again.`));
+      if (!(await hasCredentials(sessionName))) {
+        console.log(chalk.yellow(`⚠️  Connection dropped${label} before pairing was completed.`));
+        console.log(chalk.cyan(`   Open ${setting.BASE_URL}/dashboard and click "Generate code" to try again.`));
         return;
       }
 
       if (state.reconnectCount >= MAX_RECONNECT) {
-        console.log(chalk.red(`❌ Gave up after ${MAX_RECONNECT} reconnect attempts.`));
+        console.log(chalk.red(`❌ Gave up after ${MAX_RECONNECT} reconnect attempts${label}.`));
         return;
       }
 
       state.reconnectCount++;
       const delay = Math.min(5_000 * Math.pow(2, state.reconnectCount - 1), 60_000);
       console.log(chalk.yellow(
-        `🔄 Reconnecting in ${delay / 1000}s (attempt ${state.reconnectCount}/${MAX_RECONNECT})…`,
+        `🔄 Reconnecting${label} in ${delay / 1000}s (attempt ${state.reconnectCount}/${MAX_RECONNECT})…`,
       ));
       setTimeout(() => {
-        connectToWhatsApp().catch(err =>
-          console.error(chalk.red('Reconnect error:'), err.message),
+        connectToWhatsApp(sessionName).catch(err =>
+          console.error(chalk.red(`Reconnect error${label}:`), err.message),
         );
       }, delay);
     }
@@ -251,28 +292,34 @@ async function connectToWhatsApp() {
 /**
  * ensureConnecting()
  *
- * Called by /pair/code before requesting a pairing code. Waits out
- * whatever's left of a fixed handshake-settle window (default 3000ms,
- * matching the flat delay used before requestPairingCode() in both
- * reference implementations) before handing the socket back — calling
- * requestPairingCode() before WhatsApp's Noise handshake actually finishes
- * sends a request that looks successful client-side but WhatsApp silently
- * can't decrypt, which is the "code generates, phone never notified"
- * failure mode. An already-alive socket (e.g. from server startup) that's
- * past this window isn't delayed further.
+ * Called before requesting a pairing code. Waits out whatever's left of a
+ * fixed handshake-settle window (default 3000ms, matching the flat delay
+ * used before requestPairingCode() in both reference implementations)
+ * before handing the socket back — calling requestPairingCode() before
+ * WhatsApp's Noise handshake actually finishes sends a request that looks
+ * successful client-side but WhatsApp silently can't decrypt, which is the
+ * "code generates, phone never notified" failure mode. An already-alive
+ * socket (e.g. from server startup) that's past this window isn't delayed
+ * further.
  */
 const HANDSHAKE_SETTLE_MS = parseInt(process.env.HANDSHAKE_SETTLE_MS || '3000', 10);
 
-async function ensureConnecting() {
+async function ensureConnecting(sessionName = DEFAULT_SESSION) {
+  const state = getState(sessionName);
   if (state.status === 'connected') return state.sock;
 
   if (state.status === 'disconnected') {
-    if (isDbEnabled()) {                          // [PATCH]
-      await pool.query('DELETE FROM wa_auth_state');
+    if (isDbEnabled()) {
+      // [PATCH] Scoped to this session only — the original single-session
+      // version wiped the ENTIRE wa_auth_state table here, which would have
+      // silently destroyed every other session's credentials the moment
+      // any one session needed a fresh pairing attempt. Fixed as part of
+      // multi-session support.
+      await pool.query('DELETE FROM wa_auth_state WHERE session_name = $1', [sessionName]);
     } else {
       await fs.emptyDir(SESSION_DIR);
     }
-    await connectToWhatsApp();
+    await connectToWhatsApp(sessionName);
   } else {
     for (let i = 0; i < 20; i++) {
       if (state.status === 'connected' || state.sock) break;
@@ -293,4 +340,31 @@ async function ensureConnecting() {
   return state.sock;
 }
 
-module.exports = { getSock, getConnectionStatus, connectToWhatsApp, ensureConnecting };
+// [PATCH] Called once at boot — connects "default" (as always) plus every
+// named session that's already been paired before. Sessions that were
+// registered but never completed pairing are left alone until an admin
+// explicitly starts pairing for them from the dashboard.
+async function connectAllKnownSessions() {
+  await connectToWhatsApp(DEFAULT_SESSION);
+
+  if (!isDbEnabled()) return;
+
+  try {
+    const named = await listNamedSessions();
+    for (const row of named) {
+      const paired = await hasCredentials(row.name);
+      if (paired) {
+        connectToWhatsApp(row.name).catch(err =>
+          console.error(chalk.red(`Failed to reconnect session [${row.name}]:`), err.message),
+        );
+      }
+    }
+  } catch (err) {
+    console.error(chalk.red('Failed to load named sessions on boot:'), err.message);
+  }
+}
+
+module.exports = {
+  getSock, getConnectionStatus, connectToWhatsApp, ensureConnecting, hasCredentials,
+  getAllLiveStatuses, connectAllKnownSessions, // [PATCH]
+};

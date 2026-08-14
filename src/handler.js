@@ -11,7 +11,11 @@ const setting               = require('../setting');
 // double blue (read), and the voice-note/view-once-specific "played".
 const ACK_STATUS_MAP = { 2: 'sent', 3: 'delivered', 4: 'read', 5: 'played' };
 
-function handleEvents(sock) {
+// [PATCH] sessionName threaded through everywhere so every webhook fired
+// from this session's socket resolves to *this session's* webhook_url,
+// not always the "default" one. Defaults to 'default' so nothing about the
+// single-session behavior changes for anyone not using extra sessions.
+function handleEvents(sock, sessionName = 'default') {
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify') return;
@@ -22,49 +26,49 @@ function handleEvents(sock) {
         message.message.viewOnceMessage?.message  ||
         message.message;
       const jid = jidNormalizedUser(message.key.remoteJid);
-      storeMessage(jid, message);
-      if (jid === 'status@broadcast') { await handleStatus(message, msgContent).catch(() => null); continue; }
+      storeMessage(jid, message, sessionName);
+      if (jid === 'status@broadcast') { await handleStatus(message, msgContent, sessionName).catch(() => null); continue; }
       if (msgContent.reactionMessage) {
         await sendWebhook('message.reaction', {
           chatId: jid, reactedMessageId: msgContent.reactionMessage.key?.id || null,
           emoji: msgContent.reactionMessage.text, sender: jidNormalizedUser(message.key.participant || jid),
           fromMe: message.key.fromMe, timestamp: toMs(message.messageTimestamp),
-        }).catch(() => null);
+        }, sessionName).catch(() => null);
         continue;
       }
       const payload = await buildMessagePayload(message, msgContent, jid);
-      await sendWebhook('message.received', payload).catch(() => null);
+      await sendWebhook('message.received', payload, sessionName).catch(() => null);
     }
   });
 
   sock.ev.on('messages.update', async updates => {
     for (const { key, update } of updates) {
       if (update.message === null) {
-        await sendWebhook('message.deleted', { chatId: key.remoteJid, messageId: key.id, fromMe: key.fromMe, participant: key.participant || null }).catch(() => null);
+        await sendWebhook('message.deleted', { chatId: key.remoteJid, messageId: key.id, fromMe: key.fromMe, participant: key.participant || null }, sessionName).catch(() => null);
         continue;
       }
       const edited = update.editedMessage?.message?.protocolMessage?.editedMessage;
       if (edited) {
         const newText = edited.conversation || edited.extendedTextMessage?.text || '';
-        await sendWebhook('message.edited', { chatId: key.remoteJid, messageId: key.id, newText, fromMe: key.fromMe }).catch(() => null);
+        await sendWebhook('message.edited', { chatId: key.remoteJid, messageId: key.id, newText, fromMe: key.fromMe }, sessionName).catch(() => null);
       }
       // [PATCH] Real delivery/read tracking — previously "success: true" from
       // /send/* only meant Baileys accepted the send, not that it arrived.
       if (typeof update.status === 'number') {
         const status = ACK_STATUS_MAP[update.status];
         if (status) {
-          await sendWebhook('message.status', { chatId: key.remoteJid, messageId: key.id, status }).catch(() => null);
+          await sendWebhook('message.status', { chatId: key.remoteJid, messageId: key.id, status }, sessionName).catch(() => null);
         }
       }
     }
   });
 
   sock.ev.on('group-participants.update', async ({ id, participants, action }) => {
-    await sendWebhook('group.participants.update', { groupId: id, participants, action }).catch(() => null);
+    await sendWebhook('group.participants.update', { groupId: id, participants, action }, sessionName).catch(() => null);
   });
 
   sock.ev.on('groups.update', async updates => {
-    for (const update of updates) await sendWebhook('group.updated', update).catch(() => null);
+    for (const update of updates) await sendWebhook('group.updated', update, sessionName).catch(() => null);
   });
 
   sock.ev.on('call', async calls => {
@@ -72,18 +76,18 @@ function handleEvents(sock) {
       await sendWebhook('call.received', {
         callId: call.id, from: call.from, status: call.status,
         isVideo: call.isVideo, timestamp: call.date ? new Date(call.date).getTime() : Date.now(),
-      }).catch(() => null);
+      }, sessionName).catch(() => null);
     }
   });
 
   sock.ev.on('contacts.update', async contacts => {
     for (const c of contacts) {
-      await sendWebhook('contact.updated', { jid: c.id, name: c.name || null, pushName: c.notify || null }).catch(() => null);
+      await sendWebhook('contact.updated', { jid: c.id, name: c.name || null, pushName: c.notify || null }, sessionName).catch(() => null);
     }
   });
 
   sock.ev.on('presence.update', async ({ id, presences }) => {
-    await sendWebhook('presence.update', { chatId: id, presences }).catch(() => null);
+    await sendWebhook('presence.update', { chatId: id, presences }, sessionName).catch(() => null);
   });
 }
 
@@ -103,7 +107,7 @@ async function buildMessagePayload(message, msgContent, jid) {
   return payload;
 }
 
-async function handleStatus(message, msgContent) {
+async function handleStatus(message, msgContent, sessionName = 'default') {
   const sender = jidNormalizedUser(message.key.participant || message.key.remoteJid);
   const payload = {
     sender, senderPhone: sender.split('@')[0], pushName: message.pushName || null,
@@ -113,7 +117,7 @@ async function handleStatus(message, msgContent) {
   if (setting.AUTO_DOWNLOAD_MEDIA && isMediaMessage(msgContent)) {
     payload.media = await downloadMedia(message).catch(e => ({ error: e.message }));
   }
-  await sendWebhook('status.received', payload);
+  await sendWebhook('status.received', payload, sessionName);
 }
 
 function toMs(ts) {
