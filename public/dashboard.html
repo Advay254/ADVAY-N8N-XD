@@ -140,7 +140,7 @@
 <div class="layout">
   <aside class="sidebar">
     <a href="#overview" data-tab="overview"><i data-icon="grid"></i>Overview</a>
-    <a href="#pairing" data-tab="pairing"><i data-icon="plug"></i>Pairing</a>
+    <a href="#sessions" data-tab="sessions"><i data-icon="plug"></i>Sessions</a>
     <a href="#chats" data-tab="chats"><i data-icon="message"></i>Chats</a>
     <a href="#contacts" data-tab="contacts"><i data-icon="contact"></i>Contacts</a>
     <a href="#groups" data-tab="groups"><i data-icon="users"></i>Groups</a>
@@ -184,42 +184,65 @@
       </div>
     </section>
 
-    <!-- ── PAIRING ── -->
-    <section class="tab" data-pane="pairing">
-      <div class="page-head"><h1>Pairing</h1><p>Link a WhatsApp number to this gateway.</p></div>
+    <!-- ── SESSIONS ── -->
+    <section class="tab" data-pane="sessions">
+      <div class="page-head"><h1>Sessions</h1><p>Connect and manage up to <span id="maxSessionsLabel">3</span> WhatsApp numbers — the default one plus up to 2 more.</p></div>
 
-      <div class="card pane">
-        <div class="pair-step active" id="pairStep1">
-          <div class="field" style="margin-bottom:16px;">
-            <label for="pairPhone">Phone number (with country code)</label>
-            <div class="input-wrap"><span class="ic"><i data-icon="smartphone"></i></span>
-              <input type="tel" id="pairPhone" placeholder="1234567890" inputmode="numeric"/>
+      <div id="sessionsListView">
+        <div class="card pane" style="margin-bottom:16px;" id="addSessionCard">
+          <h3 style="font-size:14px;margin-bottom:12px;">Add a session</h3>
+          <div class="row2">
+            <div class="field"><label>Session name</label>
+              <div class="input-wrap"><span class="ic"><i data-icon="link"></i></span><input type="text" id="newSessionName" placeholder="sales-line"/></div>
+            </div>
+            <div class="field"><label>Webhook URL</label>
+              <div class="input-wrap"><span class="ic"><i data-icon="link"></i></span><input type="text" id="newSessionWebhook" placeholder="https://your-n8n.app/webhook/sales"/></div>
             </div>
           </div>
-          <div class="alert err" id="pairErr1" style="display:none;padding:12px 14px;border-radius:10px;background:var(--danger-dim);border:1px solid rgba(229,72,77,.35);color:var(--danger);font-size:13px;margin-bottom:14px;"></div>
-          <button class="btn btn-privilege" id="pairGenBtn">Generate pairing code</button>
+          <button class="btn btn-privilege" id="addSessionBtn" style="margin-top:14px;">Add session</button>
+          <div id="addSessionOut" style="margin-top:10px;font-size:13px;"></div>
         </div>
 
-        <div class="pair-step" id="pairStep2">
-          <div class="code-box">
-            <div class="eyebrow" style="justify-content:center;">Enter this in WhatsApp — expires in <span id="pairTimer">160</span>s</div>
-            <div class="code-val" id="pairCode">----</div>
+        <div class="list" id="sessionsList"><div class="list-empty">Loading…</div></div>
+      </div>
+
+      <div id="sessionsPairView" style="display:none;">
+        <button class="btn btn-ghost btn-sm" id="pairBackToListBtn" style="margin-bottom:16px;"><i data-icon="chevronLeft"></i>Back to sessions</button>
+        <div class="card pane">
+          <div class="eyebrow" style="margin-bottom:16px;">Pairing — <span id="pairSessionLabel" class="mono">default</span></div>
+
+          <div class="pair-step active" id="pairStep1">
+            <div class="field" style="margin-bottom:16px;">
+              <label for="pairPhone">Phone number (with country code)</label>
+              <div class="input-wrap"><span class="ic"><i data-icon="smartphone"></i></span>
+                <input type="tel" id="pairPhone" placeholder="1234567890" inputmode="numeric"/>
+              </div>
+            </div>
+            <div class="alert err" id="pairErr1" style="display:none;padding:12px 14px;border-radius:10px;background:var(--danger-dim);border:1px solid rgba(229,72,77,.35);color:var(--danger);font-size:13px;margin-bottom:14px;"></div>
+            <button class="btn btn-privilege" id="pairGenBtn">Generate pairing code</button>
           </div>
-          <ul class="instr">
-            <li><span class="n">1</span>Open WhatsApp → Settings → Linked Devices → Link a Device</li>
-            <li><span class="n">2</span>Tap "Link with phone number instead"</li>
-            <li><span class="n">3</span>Enter the code shown above</li>
-            <li><span class="n">4</span>Wait for confirmation on your phone</li>
-          </ul>
-          <button class="btn btn-ghost btn-block" id="pairBackBtn" style="margin-top:16px;">← Try a different number</button>
-        </div>
 
-        <div class="pair-step" id="pairStep3">
-          <div class="badge badge-privilege" style="margin-bottom:14px;"><i data-icon="check"></i>Connected</div>
-          <p style="color:var(--paper);font-size:14px;margin-bottom:14px;">Copy your <span class="mono">SESSION_ID</span> and set it as an env var if you're running without a database-backed session.</p>
-          <div class="sid-box">
-            <div class="sid-text" id="sidText"></div>
-            <button class="btn btn-privilege btn-sm" id="copySidBtn">Copy</button>
+          <div class="pair-step" id="pairStep2">
+            <div class="code-box">
+              <div class="eyebrow" style="justify-content:center;">Enter this in WhatsApp — expires in <span id="pairTimer">160</span>s</div>
+              <div class="code-val" id="pairCode">----</div>
+            </div>
+            <ul class="instr">
+              <li><span class="n">1</span>Open WhatsApp → Settings → Linked Devices → Link a Device</li>
+              <li><span class="n">2</span>Tap "Link with phone number instead"</li>
+              <li><span class="n">3</span>Enter the code shown above</li>
+              <li><span class="n">4</span>Wait for confirmation on your phone</li>
+            </ul>
+            <button class="btn btn-ghost btn-block" id="pairBackBtn" style="margin-top:16px;">← Try a different number</button>
+          </div>
+
+          <div class="pair-step" id="pairStep3">
+            <div class="badge badge-privilege" style="margin-bottom:14px;"><i data-icon="check"></i>Connected</div>
+            <p style="color:var(--paper);font-size:14px;margin-bottom:14px;">Copy your <span class="mono">SESSION_ID</span> and set it as an env var if you're running without a database-backed session.</p>
+            <div class="sid-box">
+              <div class="sid-text" id="sidText"></div>
+              <button class="btn btn-privilege btn-sm" id="copySidBtn">Copy</button>
+            </div>
           </div>
         </div>
       </div>
@@ -361,7 +384,7 @@
 
 <nav class="mobilenav">
   <a data-tab="overview"><i data-icon="grid"></i>Overview</a>
-  <a data-tab="pairing"><i data-icon="plug"></i>Pairing</a>
+  <a data-tab="sessions"><i data-icon="plug"></i>Sessions</a>
   <a data-tab="chats"><i data-icon="message"></i>Chats</a>
   <a data-tab="contacts"><i data-icon="contact"></i>Contacts</a>
   <a data-tab="groups"><i data-icon="users"></i>Groups</a>
