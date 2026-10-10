@@ -1,114 +1,120 @@
 'use strict';
 
-// [PATCH] New file — dashboard-facing CRUD for named WhatsApp sessions.
-// Pairing itself still happens through pair.js (mounted at
-// /sessions/:name/pair/*) — this file only manages the registry: which
-// sessions exist, their webhook URLs, and removing them.
+// Connection management (admin dashboard login only). A connection API key
+// can never reach these routes.
+//
+//   GET    /sessions                       list connections
+//   POST   /sessions                       create (returns key and signing secret ONCE)
+//   PUT    /sessions/:name                 change webhook URL / settings
+//   POST   /sessions/:name/rotate-key      new API key (shown once)
+//   POST   /sessions/:name/rotate-secret   new webhook signing secret (shown once)
+//   DELETE /sessions/:name                 remove the connection
+//
+// Pairing and all WhatsApp actions live under /sessions/:name/<module>.
 
 const router  = require('express').Router();
 const setting = require('../../setting');
-const { requireAdminOrApiKey } = require('../middleware');
-const { isDbEnabled }          = require('../db/pool');
-const { getAllLiveStatuses, getSock, connectToWhatsApp } = require('../connection');
-const {
-  DEFAULT_SESSION, isValidSessionName,
-  listNamedSessions, getNamedSession, canCreateSession,
-  createNamedSession, updateNamedSession, deleteNamedSession,
-} = require('../db/sessions');
+const db      = require('../db/pool');
+const { requireAdmin, requireDb } = require('../middleware');
+const connectionsDb = require('../db/connections');
+const { getAllLiveStatuses, removeConnection } = require('../connection');
 
-// ── GET /sessions — list default + every named session, live status merged
-router.get('/', requireAdminOrApiKey, async (req, res) => {
+const guard = [requireAdmin, requireDb];
+
+function view(row, live) {
+  const l = live[row.id] || { status: 'disconnected', user: null };
+  return { ...connectionsDb.publicView(row), status: l.status, user: l.user };
+}
+
+async function findByName(req, res) {
+  const name = connectionsDb.normalizeName(req.params.name);
+  const rows = await connectionsDb.listConnections();
+  const row = rows.find(r => r.name === name);
+  if (!row) res.status(404).json({ success: false, error: `No connection named "${name}".` });
+  return row || null;
+}
+
+function fail(res, e) {
+  if (e && e.statusCode && e.statusCode < 500) return res.status(e.statusCode).json({ success: false, error: e.message });
+  return res.status(500).json({ success: false, error: 'Request failed. Check the server logs.' });
+}
+
+router.get('/', guard, async (req, res) => {
   try {
+    const rows = await connectionsDb.listConnections();
     const live = getAllLiveStatuses();
-    const out  = [{
-      name: DEFAULT_SESSION,
-      isDefault: true,
-      webhookUrl: setting.WEBHOOK_URL || null,
-      status: live[DEFAULT_SESSION]?.status || 'disconnected',
-      user:   live[DEFAULT_SESSION]?.user   || null,
-    }];
-
-    if (isDbEnabled()) {
-      const named = await listNamedSessions();
-      for (const row of named) {
-        out.push({
-          name: row.name,
-          isDefault: false,
-          webhookUrl: row.webhook_url,
-          phoneNumber: row.phone_number,
-          status: live[row.name]?.status || row.status || 'disconnected',
-          user:   live[row.name]?.user   || null,
-          createdAt: row.created_at,
-        });
-      }
-    }
-
-    res.json({ success: true, maxSessions: setting.MAX_SESSIONS, sessions: out });
-  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+    res.json({
+      success: true,
+      maxConnections: setting.MAX_CONNECTIONS,
+      eventTypes: connectionsDb.EVENT_TYPES,
+      noisyEvents: connectionsDb.NOISY_EVENTS,
+      database: db.publicState(),
+      connections: rows.map(r => view(r, live)),
+    });
+  } catch (e) { fail(res, e); }
 });
 
-// ── POST /sessions — create a new named session ──────────────────────
-router.post('/', requireAdminOrApiKey, async (req, res) => {
+router.post('/', guard, async (req, res) => {
   try {
-    if (!isDbEnabled()) {
-      return res.status(503).json({ success: false, error: 'DATABASE_URL is required to add a session beyond the default one.' });
+    const name = connectionsDb.normalizeName(req.body.name);
+    if (!connectionsDb.isValidName(name)) {
+      return res.status(400).json({ success: false, error: 'Name must be 2 to 32 characters: lowercase letters, numbers, hyphens and underscores, starting with a letter or number.' });
     }
-    const name       = String(req.body.name || '').trim();
-    const webhookUrl = req.body.webhookUrl ? String(req.body.webhookUrl).trim() : null;
+    const url = connectionsDb.validateWebhookUrl(req.body.webhookUrl);
+    if (!url.ok) return res.status(400).json({ success: false, error: url.error });
 
-    if (!isValidSessionName(name)) {
-      return res.status(400).json({ success: false, error: 'Session name must be 2-32 characters: letters, numbers, hyphens, underscores — and not "default".' });
-    }
-    if (webhookUrl && !/^https?:\/\/.+/i.test(webhookUrl)) {
-      return res.status(400).json({ success: false, error: 'webhookUrl must be a valid http(s) URL.' });
-    }
-    const existing = await getNamedSession(name);
-    if (existing) return res.status(409).json({ success: false, error: `A session named "${name}" already exists.` });
-
-    if (!(await canCreateSession())) {
-      return res.status(409).json({ success: false, error: `Maximum of ${setting.MAX_SESSIONS} sessions reached (including default).` });
-    }
-
-    await createNamedSession({ name, webhookUrl });
-    res.json({ success: true, name });
-  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+    const created = await connectionsDb.createConnection({ name, webhookUrl: url.value, settings: req.body.settings });
+    res.json({
+      success: true,
+      connection: view(created.connection, {}),
+      apiKey: created.apiKey,
+      webhookSecret: created.signingSecret,
+      note: 'The API key and webhook signing secret are shown only once. Store them now.',
+    });
+  } catch (e) { fail(res, e); }
 });
 
-// ── PUT /sessions/:name — update a named session's webhook URL ───────
-router.put('/:name', requireAdminOrApiKey, async (req, res) => {
+router.put('/:name', guard, async (req, res) => {
   try {
-    const { name } = req.params;
-    if (name === DEFAULT_SESSION) {
-      return res.status(400).json({ success: false, error: 'The default session\'s webhook URL is set via the WEBHOOK_URL env var, not here.' });
+    const row = await findByName(req, res);
+    if (!row) return;
+    let webhookUrl;
+    if (req.body.webhookUrl !== undefined) {
+      const url = connectionsDb.validateWebhookUrl(req.body.webhookUrl);
+      if (!url.ok) return res.status(400).json({ success: false, error: url.error });
+      webhookUrl = url.value;
     }
-    if (!isDbEnabled()) return res.status(503).json({ success: false, error: 'DATABASE_URL is not configured.' });
+    const updated = await connectionsDb.updateConnection(row.id, { webhookUrl, settings: req.body.settings });
+    res.json({ success: true, connection: view(updated, getAllLiveStatuses()) });
+  } catch (e) { fail(res, e); }
+});
 
-    const existing = await getNamedSession(name);
-    if (!existing) return res.status(404).json({ success: false, error: `No session named "${name}".` });
+router.post('/:name/rotate-key', guard, async (req, res) => {
+  try {
+    const row = await findByName(req, res);
+    if (!row) return;
+    const apiKey = await connectionsDb.rotateApiKey(row.id);
+    res.json({ success: true, apiKey, note: 'Shown only once. The previous key no longer works.' });
+  } catch (e) { fail(res, e); }
+});
 
-    const webhookUrl = req.body.webhookUrl !== undefined ? String(req.body.webhookUrl).trim() : undefined;
-    if (webhookUrl && !/^https?:\/\/.+/i.test(webhookUrl)) {
-      return res.status(400).json({ success: false, error: 'webhookUrl must be a valid http(s) URL.' });
-    }
-    await updateNamedSession(name, { webhookUrl });
+router.post('/:name/rotate-secret', guard, async (req, res) => {
+  try {
+    const row = await findByName(req, res);
+    if (!row) return;
+    const webhookSecret = await connectionsDb.rotateWebhookSecret(row.id);
+    res.json({ success: true, webhookSecret, note: 'Shown only once. Update your receiver now; deliveries are signed with the new secret immediately.' });
+  } catch (e) { fail(res, e); }
+});
+
+router.delete('/:name', guard, async (req, res) => {
+  try {
+    const row = await findByName(req, res);
+    if (!row) return;
+    await removeConnection(row.id);
+    await connectionsDb.deleteConnection(row.id);
     res.json({ success: true });
-  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
-});
-
-// ── DELETE /sessions/:name — remove a named session entirely ─────────
-router.delete('/:name', requireAdminOrApiKey, async (req, res) => {
-  try {
-    const { name } = req.params;
-    if (name === DEFAULT_SESSION) {
-      return res.status(400).json({ success: false, error: 'The default session cannot be deleted — log it out from the Overview tab instead.' });
-    }
-    if (!isDbEnabled()) return res.status(503).json({ success: false, error: 'DATABASE_URL is not configured.' });
-
-    const sock = getSock(name);
-    if (sock) await sock.logout().catch(() => null);
-    await deleteNamedSession(name);
-    res.json({ success: true });
-  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+  } catch (e) { fail(res, e); }
 });
 
 module.exports = router;

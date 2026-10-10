@@ -1,73 +1,79 @@
 'use strict';
 
-const router = require('express').Router();
-const os     = require('os');
-const fs     = require('fs-extra');
-const path   = require('path');
+const express = require('express');
+const os      = require('os');
 
-const { getConnectionStatus }         = require('../connection');
-const { requireAdminOrApiKey }        = require('../middleware'); // [PATCH]
-const { saveStore }                   = require('../store');
-const { formatUptime }                = require('../utils');
-const { pool, isDbEnabled }           = require('../db/pool'); // [PATCH]
-const setting                         = require('../../setting'); // [PATCH]
+const { getConnectionStatus, getRuntimeInfo } = require('../connection');
+const { formatUptime } = require('../utils');
+const db      = require('../db/pool');
+const connectionsDb = require('../db/connections');
+const setting = require('../../setting');
 
-const START_TIME  = Date.now();
-const SESSION_DIR = path.join(__dirname, '../../session');
+const START_TIME = Date.now();
 
-router.get('/health', (req, res) => {
-  const { status } = getConnectionStatus();
-  const uptimeSec  = Math.floor((Date.now() - START_TIME) / 1000);
-  res.json({ success: true, service: 'ADVIX-MD', status, uptime: uptimeSec, uptimeHuman: formatUptime(uptimeSec), timestamp: new Date().toISOString() });
+// ── Public: GET /health ───────────────────────────────────────────────
+// Always answers 200 once the server is listening, whatever the database is
+// doing. The database state is part of the body. Contains no connection names,
+// numbers or secrets.
+const healthRouter = express.Router();
+healthRouter.get('/health', (req, res) => {
+  const uptimeSec = Math.floor((Date.now() - START_TIME) / 1000);
+  res.set('Cache-Control', 'no-store');
+  res.status(200).json({
+    success: true,
+    service: setting.SERVICE_NAME,
+    status: 'ok',
+    uptime: uptimeSec,
+    uptimeHuman: formatUptime(uptimeSec),
+    database: db.publicState(),
+    timestamp: new Date().toISOString(),
+  });
 });
 
-router.get('/session', requireAdminOrApiKey, async (req, res) => {
+// ── GET /session, POST /session/logout ────────────────────────────────
+// Act on the connection identified by the API key (or, from the dashboard,
+// by /sessions/:name/session...). Mounted behind connectionAuth.
+const sessionRouter = express.Router({ mergeParams: true });
+
+sessionRouter.get('/', async (req, res) => {
   try {
-    const { status, user } = getConnectionStatus();
-    const uptimeSec        = Math.floor((Date.now() - START_TIME) / 1000);
-    const mem              = process.memoryUsage();
+    const c = req.connection;
+    const row = (await connectionsDb.getConnection(c.id)) || c;
+    const { status, user } = getConnectionStatus(c.id);
+    const info = getRuntimeInfo(c.id);
+    const uptimeSec = Math.floor((Date.now() - START_TIME) / 1000);
+    const mem = process.memoryUsage();
     res.json({
       success: true,
       session: {
-        status, user, uptime: uptimeSec, uptimeHuman: formatUptime(uptimeSec),
-        memory: { rss: `${Math.round(mem.rss/1024/1024)} MB`, heapUsed: `${Math.round(mem.heapUsed/1024/1024)} MB` },
+        connection: { id: row.id, name: row.name },
+        status, user,
+        linkState: row.linkState,
+        linkedAt: row.linkedAt,
+        phoneNumber: row.phoneNumber,
+        lastError: info.lastError,
+        uptime: uptimeSec, uptimeHuman: formatUptime(uptimeSec),
+        memory: { rss: `${Math.round(mem.rss / 1024 / 1024)} MB`, heapUsed: `${Math.round(mem.heapUsed / 1024 / 1024)} MB` },
         node: process.version, platform: os.platform(),
-        // [PATCH] Safe, non-secret config flags for the dashboard Settings tab.
-        // Deliberately excludes API_KEY, ADMIN_PASSWORD, DATABASE_URL, SESSION_ID, etc.
         config: {
-          botName:           setting.BOT_NAME,
-          baseUrl:           setting.BASE_URL,
-          ownerNumber:       setting.OWNER_NUMBER || null,
-          maxSessions:       setting.MAX_SESSIONS, // [PATCH]
-          webhookConfigured: !!setting.WEBHOOK_URL,
-          databaseEnabled:   isDbEnabled(),
+          baseUrl: setting.BASE_URL,
+          maxConnections: setting.MAX_CONNECTIONS,
+          webhookConfigured: !!row.webhookUrl,
+          databaseState: db.publicState().state,
         },
       },
     });
-  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+  } catch (e) { res.status(500).json({ success: false, error: 'Could not load connection info.' }); }
 });
 
-router.post('/session/logout', requireAdminOrApiKey, async (req, res) => {
+// Unlinks the device from WhatsApp. Credentials are not deleted here; the
+// pairing flow clears them when this connection is linked again.
+sessionRouter.post('/logout', async (req, res) => {
   try {
-    const { getSock } = require('../connection');
-    const sock = getSock();
-    if (sock) await sock.logout().catch(() => null);
-    if (isDbEnabled()) {
-      // [PATCH] Scoped to 'default' only — this previously wiped the ENTIRE
-      // wa_auth_state table, which would have destroyed every other
-      // session's credentials too. This route only ever means "default"
-      // (it's mounted unscoped), so it must only ever touch 'default'.
-      await pool.query('DELETE FROM wa_auth_state WHERE session_name = $1', ['default']);
-    } else {
-      await fs.emptyDir(SESSION_DIR);
-    }
-    res.json({ success: true, message: 'Logged out. Session cleared. Restart to reconnect.' });
+    const { logoutConnection } = require('../connection');
+    await logoutConnection(req.connId);
+    res.json({ success: true, message: 'Logged out. The connection is unlinked; link it again from the dashboard.' });
   } catch (e) { res.status(500).json({ success: false, error: e.message }); }
 });
 
-router.post('/session/save', requireAdminOrApiKey, (req, res) => {
-  try { saveStore(); res.json({ success: true, message: 'Store flushed to disk.' }); }
-  catch (e) { res.status(500).json({ success: false, error: e.message }); }
-});
-
-module.exports = router;
+module.exports = { healthRouter, sessionRouter };
