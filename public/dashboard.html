@@ -114,6 +114,18 @@
   .kv .k{ color:var(--mute); }
   .kv .v{ font-family:var(--f-mono); font-weight:600; text-align:right; }
 
+  /* connection selector, banner, checkbox rows (reuse existing tokens) */
+  .conn-select{ height:38px; border-radius:var(--radius-sm); border:1px solid var(--line); background:var(--surface);
+    color:var(--paper); padding:0 10px; font-family:var(--f-mono); font-size:12px; max-width:150px; }
+  .db-banner{ display:none; margin-bottom:18px; padding:12px 14px; border-radius:var(--radius-sm); font-size:13px; line-height:1.5;
+    background:var(--danger-dim); border:1px solid rgba(229,72,77,.35); color:var(--danger); }
+  .db-banner.warn{ background:rgba(229,166,77,.12); border-color:rgba(229,166,77,.4); color:var(--warn); }
+  .check-row{ display:flex; align-items:center; gap:10px; font-size:13px; color:var(--paper); padding:6px 0; }
+  .check-row input{ width:16px; height:16px; accent-color:var(--signal); }
+  .check-row .tag{ font-family:var(--f-mono); font-size:11px; color:var(--mute-2); }
+  .secret-row{ margin-top:12px; }
+  .secret-row .k{ font-size:12px; color:var(--mute); margin-bottom:6px; font-weight:600; }
+
   /* [PATCH] Buy Me a Coffee widget — third-party script injects its own
      floating button; this just nudges it above the mobile bottom nav so
      the two never overlap. Selectors cover the known widget markup. */
@@ -132,6 +144,7 @@
     <span class="brand-name display">ADVIX-MD ADMIN</span>
   </div>
   <div class="topbar-right">
+    <select class="conn-select" id="connSelect" aria-label="Active connection" title="Connection used by the Chats, Contacts, Groups and Status tabs"></select>
     <div class="conn-pill"><span class="dot" id="topDot"></span><span id="topStatus">Checking…</span></div>
     <button class="icon-btn" id="logoutBtn" title="Log out" aria-label="Log out"><i data-icon="logout"></i></button>
   </div>
@@ -140,7 +153,7 @@
 <div class="layout">
   <aside class="sidebar">
     <a href="#overview" data-tab="overview"><i data-icon="grid"></i>Overview</a>
-    <a href="#sessions" data-tab="sessions"><i data-icon="plug"></i>Sessions</a>
+    <a href="#sessions" data-tab="sessions"><i data-icon="plug"></i>Connections</a>
     <a href="#chats" data-tab="chats"><i data-icon="message"></i>Chats</a>
     <a href="#contacts" data-tab="contacts"><i data-icon="contact"></i>Contacts</a>
     <a href="#groups" data-tab="groups"><i data-icon="users"></i>Groups</a>
@@ -152,9 +165,11 @@
 
   <main class="content">
 
+    <div class="db-banner" id="dbBanner" role="alert"></div>
+
     <!-- ── OVERVIEW ── -->
     <section class="tab" data-pane="overview">
-      <div class="page-head"><h1>Overview</h1><p>Live connection state and quick actions.</p></div>
+      <div class="page-head"><h1>Overview</h1><p>Live state of the selected connection and quick actions.</p></div>
 
       <div class="grid2">
         <div class="card stat">
@@ -171,45 +186,73 @@
         <div class="card stat"><div class="lbl">Uptime</div><div class="val" id="ovUptime" style="font-size:16px;">—</div></div>
         <div class="card stat"><div class="lbl">Memory (RSS)</div><div class="val" id="ovMem" style="font-size:16px;">—</div></div>
         <div class="card stat"><div class="lbl">Node</div><div class="val" id="ovNode" style="font-size:16px;">—</div></div>
-        <div class="card stat"><div class="lbl">Session storage</div><div class="val" id="ovDb" style="font-size:16px;">—</div></div>
+        <div class="card stat"><div class="lbl">Database</div><div class="val" id="ovDb" style="font-size:16px;">—</div></div>
       </div>
 
       <div class="card pane" style="margin-top:20px;">
         <h3 style="font-size:15px;margin-bottom:14px;">Quick actions</h3>
         <div class="hero-actions" style="display:flex;gap:10px;flex-wrap:wrap;">
-          <button class="btn btn-ghost" id="saveStoreBtn"><i data-icon="database"></i>Save store now</button>
-          <button class="btn btn-danger" id="waLogoutBtn"><i data-icon="logout"></i>Log out WhatsApp session</button>
+          <button class="btn btn-danger" id="waLogoutBtn"><i data-icon="logout"></i>Unlink this connection</button>
           <button class="btn btn-ghost" id="refreshOverviewBtn"><i data-icon="refresh"></i>Refresh</button>
         </div>
       </div>
     </section>
 
-    <!-- ── SESSIONS ── -->
+    <!-- ── CONNECTIONS ── -->
     <section class="tab" data-pane="sessions">
-      <div class="page-head"><h1>Sessions</h1><p>Connect and manage up to <span id="maxSessionsLabel">3</span> WhatsApp numbers — the default one plus up to 2 more.</p></div>
+      <div class="page-head"><h1>Connections</h1><p>Link and manage up to <span id="maxSessionsLabel">3</span> WhatsApp numbers. Each has its own API key, webhook and settings.</p></div>
 
       <div id="sessionsListView">
+        <div class="card pane" style="margin-bottom:16px;display:none;" id="secretsCard">
+          <div class="eyebrow" style="margin-bottom:6px;">Save these now: shown only once</div>
+          <p style="font-size:13px;margin-bottom:4px;">Connection: <span class="mono" id="secretsConn"></span></p>
+          <div class="secret-row" id="secretKeyRow">
+            <div class="k">API key (send as the X-API-Key header)</div>
+            <div class="sid-box"><div class="sid-text" id="secretKeyText"></div><button class="btn btn-privilege btn-sm" data-copy-secret="secretKeyText">Copy</button></div>
+          </div>
+          <div class="secret-row" id="secretWhRow">
+            <div class="k">Webhook signing secret (verify X-ADVIX-Signature with it)</div>
+            <div class="sid-box"><div class="sid-text" id="secretWhText"></div><button class="btn btn-privilege btn-sm" data-copy-secret="secretWhText">Copy</button></div>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="secretsDoneBtn" style="margin-top:14px;">I have saved them</button>
+        </div>
+
         <div class="card pane" style="margin-bottom:16px;" id="addSessionCard">
-          <h3 style="font-size:14px;margin-bottom:12px;">Add a session</h3>
+          <h3 style="font-size:14px;margin-bottom:12px;">Add a connection</h3>
           <div class="row2">
-            <div class="field"><label>Session name</label>
-              <div class="input-wrap"><span class="ic"><i data-icon="link"></i></span><input type="text" id="newSessionName" placeholder="sales-line"/></div>
+            <div class="field"><label>Name</label>
+              <div class="input-wrap"><span class="ic"><i data-icon="link"></i></span><input type="text" id="newSessionName" placeholder="sales-line" autocapitalize="none"/></div>
             </div>
             <div class="field"><label>Webhook URL</label>
               <div class="input-wrap"><span class="ic"><i data-icon="link"></i></span><input type="text" id="newSessionWebhook" placeholder="https://your-n8n.app/webhook/sales"/></div>
             </div>
           </div>
-          <button class="btn btn-privilege" id="addSessionBtn" style="margin-top:14px;">Add session</button>
+          <button class="btn btn-privilege" id="addSessionBtn" style="margin-top:14px;">Add connection</button>
           <div id="addSessionOut" style="margin-top:10px;font-size:13px;"></div>
         </div>
 
         <div class="list" id="sessionsList"><div class="list-empty">Loading…</div></div>
       </div>
 
-      <div id="sessionsPairView" style="display:none;">
-        <button class="btn btn-ghost btn-sm" id="pairBackToListBtn" style="margin-bottom:16px;"><i data-icon="chevronLeft"></i>Back to sessions</button>
+      <div id="sessionsSettingsView" style="display:none;">
+        <button class="btn btn-ghost btn-sm" id="settingsBackBtn" style="margin-bottom:16px;"><i data-icon="chevronLeft"></i>Back to connections</button>
         <div class="card pane">
-          <div class="eyebrow" style="margin-bottom:16px;">Pairing — <span id="pairSessionLabel" class="mono">default</span></div>
+          <div class="eyebrow" style="margin-bottom:16px;">Settings: <span id="connSettingsName" class="mono"></span></div>
+          <div class="field" style="margin-bottom:16px;">
+            <label>Webhook URL</label>
+            <div class="input-wrap"><span class="ic"><i data-icon="link"></i></span><input type="text" id="connSettingsWebhook" placeholder="https://your-n8n.app/webhook/whatsapp"/></div>
+          </div>
+          <div class="k" style="font-size:13px;color:var(--mute);font-weight:600;margin-bottom:4px;">Events sent to the webhook</div>
+          <div id="connSettingsEvents"></div>
+          <div class="check-row" style="margin-top:10px;"><input type="checkbox" id="connSettingsMedia"/><label for="connSettingsMedia">Download inbound media and include a link in the webhook</label></div>
+          <button class="btn btn-privilege" id="connSettingsSaveBtn" style="margin-top:16px;">Save settings</button>
+        </div>
+      </div>
+
+      <div id="sessionsPairView" style="display:none;">
+        <button class="btn btn-ghost btn-sm" id="pairBackToListBtn" style="margin-bottom:16px;"><i data-icon="chevronLeft"></i>Back to connections</button>
+        <div class="card pane">
+          <div class="eyebrow" style="margin-bottom:16px;">Linking: <span id="pairSessionLabel" class="mono"></span></div>
 
           <div class="pair-step active" id="pairStep1">
             <div class="field" style="margin-bottom:16px;">
@@ -224,25 +267,21 @@
 
           <div class="pair-step" id="pairStep2">
             <div class="code-box">
-              <div class="eyebrow" style="justify-content:center;">Enter this in WhatsApp — expires in <span id="pairTimer">160</span>s</div>
+              <div class="eyebrow" style="justify-content:center;">Enter this in WhatsApp: expires in <span id="pairTimer">160</span>s</div>
               <div class="code-val" id="pairCode">----</div>
             </div>
             <ul class="instr">
-              <li><span class="n">1</span>Open WhatsApp → Settings → Linked Devices → Link a Device</li>
+              <li><span class="n">1</span>Open WhatsApp, then Settings, Linked Devices, Link a Device</li>
               <li><span class="n">2</span>Tap "Link with phone number instead"</li>
               <li><span class="n">3</span>Enter the code shown above</li>
               <li><span class="n">4</span>Wait for confirmation on your phone</li>
             </ul>
-            <button class="btn btn-ghost btn-block" id="pairBackBtn" style="margin-top:16px;">← Try a different number</button>
+            <button class="btn btn-ghost btn-block" id="pairBackBtn" style="margin-top:16px;">Try a different number</button>
           </div>
 
           <div class="pair-step" id="pairStep3">
             <div class="badge badge-privilege" style="margin-bottom:14px;"><i data-icon="check"></i>Connected</div>
-            <p style="color:var(--paper);font-size:14px;margin-bottom:14px;">Copy your <span class="mono">SESSION_ID</span> and set it as an env var if you're running without a database-backed session.</p>
-            <div class="sid-box">
-              <div class="sid-text" id="sidText"></div>
-              <button class="btn btn-privilege btn-sm" id="copySidBtn">Copy</button>
-            </div>
+            <p style="color:var(--paper);font-size:14px;">This connection is linked. The link is stored in the database and survives restarts and redeploys.</p>
           </div>
         </div>
       </div>
@@ -358,22 +397,21 @@
 
     <!-- ── DOCUMENTATION ── -->
     <section class="tab" data-pane="docs">
-      <div class="page-head"><h1>Documentation</h1><p>Every endpoint, ready to paste into n8n's HTTP Request node. Replace <span class="mono">YOUR_API_KEY</span> with your real key.</p></div>
+      <div class="page-head"><h1>Documentation</h1><p>Every endpoint, ready to paste into n8n's HTTP Request node. Replace <span class="mono">YOUR_API_KEY</span> with the API key of the connection you are calling. Paths work as shown with that key; no connection name is needed.</p></div>
       <div id="docsRoot"></div>
     </section>
 
     <!-- ── SETTINGS ── -->
     <section class="tab" data-pane="settings">
-      <div class="page-head"><h1>Settings</h1><p>Read-only configuration overview. Edit real values via your host's environment variables.</p></div>
+      <div class="page-head"><h1>Settings</h1><p>Read-only overview. Server values are set through your host's environment variables; connection values are edited in the Connections tab.</p></div>
       <div class="card pane">
-        <div class="kv"><span class="k">Bot name</span><span class="v" id="setBotName">—</span></div>
         <div class="kv"><span class="k">Base URL</span><span class="v" id="setBaseUrl">—</span></div>
-        <div class="kv"><span class="k">Owner number</span><span class="v" id="setOwner">—</span></div>
-        <div class="kv"><span class="k">Webhook configured</span><span class="v" id="setWebhook">—</span></div>
-        <div class="kv"><span class="k">Session storage</span><span class="v" id="setDb">—</span></div>
+        <div class="kv"><span class="k">Maximum connections</span><span class="v" id="setMax">—</span></div>
+        <div class="kv"><span class="k">Webhook set (selected connection)</span><span class="v" id="setWebhook">—</span></div>
+        <div class="kv"><span class="k">Database</span><span class="v" id="setDb">—</span></div>
       </div>
       <div class="card pane" style="margin-top:16px;">
-        <h3 style="font-size:14px;margin-bottom:12px;">Session</h3>
+        <h3 style="font-size:14px;margin-bottom:12px;">Dashboard login</h3>
         <p style="font-size:13px;margin-bottom:14px;">This admin login expires automatically after 12 hours, or immediately on logout.</p>
         <button class="btn btn-danger" id="settingsLogoutBtn"><i data-icon="logout"></i>Log out of dashboard</button>
       </div>
@@ -384,7 +422,7 @@
 
 <nav class="mobilenav">
   <a data-tab="overview"><i data-icon="grid"></i>Overview</a>
-  <a data-tab="sessions"><i data-icon="plug"></i>Sessions</a>
+  <a data-tab="sessions"><i data-icon="plug"></i>Connections</a>
   <a data-tab="chats"><i data-icon="message"></i>Chats</a>
   <a data-tab="contacts"><i data-icon="contact"></i>Contacts</a>
   <a data-tab="groups"><i data-icon="users"></i>Groups</a>
@@ -401,6 +439,6 @@
 <!-- [PATCH] Buy Me a Coffee — persistent across every dashboard tab since
      this is one shell page; the widget itself is a bottom-right floating
      button with a built-in attention-bounce on load. -->
-<script data-name="BMC-Widget" data-cfasync="false" src="https://cdnjs.buymeacoffee.com/1.0.0/widget.prod.min.js" data-id="advay254" data-description="Support me on Buy me a coffee!" data-message="Like this tool? It's free. A coffee helps support future updates and new projects. ☕" data-color="#FF813F" data-position="Right" data-x_margin="18" data-y_margin="18"></script>
+<script data-name="BMC-Widget" data-cfasync="false" src="https://cdnjs.buymeacoffee.com/1.0.0/widget.prod.min.js" data-id="advay254" data-description="Support me on Buy me a coffee!" data-message="Like this tool? It's free. A coffee helps support future updates and new projects." data-color="#FF813F" data-position="Right" data-x_margin="18" data-y_margin="18"></script>
 </body>
 </html>
