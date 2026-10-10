@@ -1,70 +1,136 @@
 'use strict';
 
-// [PATCH] Postgres-backed replacement for Baileys' file-based
-// useMultiFileAuthState(), used only when DATABASE_URL is set. Mirrors the
-// same { state, saveCreds } shape so connection.js can swap it in with a
-// single conditional and nothing else downstream needs to change.
+// Encrypted, Postgres-backed replacement for Baileys' file auth state.
 //
-// [PATCH] Multi-session: every query is now scoped by sessionName, so each
-// named session's Baileys credentials live fully isolated from every other
-// session's, even though they all share the one wa_auth_state table.
+// - Credentials and Signal keys are serialised with Baileys' BufferJSON, then
+//   encrypted with AES-256-GCM (see src/crypto.js) before they reach the
+//   database. Each value is bound to its connection id and key name.
+// - Signal key reads are one query per batch, and writes (including deletes)
+//   are ONE statement per batch, not one query per key.
+// - All writes for a connection go through a single ordered queue so a slow
+//   write can never be overtaken by a newer one.
+// - Credentials are NEVER deleted here except by wipeForPairing(), which only
+//   the pairing flow in src/connection.js calls, and only for a connection
+//   that is not currently linked.
 
 const { initAuthCreds, BufferJSON, proto } = require('@whiskeysockets/baileys');
+const db        = require('./pool');
+const appCrypto = require('../crypto');
+const log       = require('../log');
 
-async function readData(pool, sessionName, key) {
-  const res = await pool.query('SELECT value FROM wa_auth_state WHERE session_name = $1 AND key = $2', [sessionName, key]);
-  if (!res.rows.length) return null;
-  // Round-trip through BufferJSON's reviver so Buffers stored as JSON come
-  // back as real Buffer instances, exactly like the file-based store does.
-  return JSON.parse(JSON.stringify(res.rows[0].value), BufferJSON.reviver);
+const aadFor = (connectionId, key) => `gw|auth|${connectionId}|${key}`;
+
+function seal(connectionId, key, value) {
+  return appCrypto.encrypt(JSON.stringify(value, BufferJSON.replacer), aadFor(connectionId, key));
 }
 
-async function writeData(pool, sessionName, key, value) {
-  const json = JSON.parse(JSON.stringify(value, BufferJSON.replacer));
-  await pool.query(
-    `INSERT INTO wa_auth_state (session_name, key, value, updated_at) VALUES ($1, $2, $3, now())
-     ON CONFLICT (session_name, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
-    [sessionName, key, json],
+function open(connectionId, key, token) {
+  return JSON.parse(appCrypto.decrypt(token, aadFor(connectionId, key)), BufferJSON.reviver);
+}
+
+const UPSERT_AND_DELETE_SQL = `
+  WITH removed AS (
+    DELETE FROM gw_auth_state
+     WHERE connection_id = $1::uuid AND key = ANY($4::text[])
+  )
+  INSERT INTO gw_auth_state (connection_id, key, value, updated_at)
+  SELECT $1::uuid, t.k, t.v, now()
+    FROM unnest($2::text[], $3::text[]) AS t(k, v)
+  ON CONFLICT (connection_id, key)
+  DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
+
+async function useEncryptedPostgresAuthState(connectionId) {
+  // Ordered write queue.
+  let chain = Promise.resolve();
+  function enqueue(task) {
+    const run = chain.then(task);
+    chain = run.catch(() => {}); // a failed write must not block later ones
+    return run;
+  }
+
+  async function withRetry(label, task) {
+    const delays = [500, 2000];
+    for (let attempt = 0; ; attempt++) {
+      try { return await task(); }
+      catch (err) {
+        if (attempt >= delays.length) throw err;
+        log.warn(`${label} failed, retrying`, { code: err && err.code, message: err && err.message });
+        await new Promise(r => setTimeout(r, delays[attempt]));
+      }
+    }
+  }
+
+  const credsRow = await db.query(
+    'SELECT value FROM gw_auth_state WHERE connection_id = $1 AND key = $2',
+    [connectionId, 'creds'],
   );
-}
+  const creds = credsRow.rows.length
+    ? open(connectionId, 'creds', credsRow.rows[0].value)
+    : initAuthCreds();
 
-async function removeData(pool, sessionName, key) {
-  await pool.query('DELETE FROM wa_auth_state WHERE session_name = $1 AND key = $2', [sessionName, key]);
-}
+  const saveCreds = () => enqueue(() => withRetry('Saving credentials', async () => {
+    await db.query(
+      `INSERT INTO gw_auth_state (connection_id, key, value, updated_at) VALUES ($1, $2, $3, now())
+       ON CONFLICT (connection_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+      [connectionId, 'creds', seal(connectionId, 'creds', creds)],
+    );
+  })).catch(err => {
+    // Reported, not thrown: Baileys fires creds.update without awaiting it.
+    log.error('Credentials could not be saved to the database', { code: err && err.code, message: err && err.message });
+  });
 
-async function usePostgresAuthState(pool, sessionName = 'default') {
-  const creds = (await readData(pool, sessionName, 'creds')) || initAuthCreds();
+  const keys = {
+    get: async (type, ids) => {
+      const data = {};
+      if (!ids.length) return data;
+      const names = ids.map(id => `${type}-${id}`);
+      const res = await db.query(
+        'SELECT key, value FROM gw_auth_state WHERE connection_id = $1 AND key = ANY($2::text[])',
+        [connectionId, names],
+      );
+      const byKey = new Map(res.rows.map(r => [r.key, r.value]));
+      for (const id of ids) {
+        const name = `${type}-${id}`;
+        const token = byKey.get(name);
+        let value = token ? open(connectionId, name, token) : null;
+        if (type === 'app-state-sync-key' && value) {
+          value = proto.Message.AppStateSyncKeyData.fromObject(value);
+        }
+        data[id] = value;
+      }
+      return data;
+    },
+
+    set: (data) => {
+      const upKeys = [];
+      const upVals = [];
+      const delKeys = [];
+      for (const type in data) {
+        for (const id in data[type]) {
+          const value = data[type][id];
+          const name  = `${type}-${id}`;
+          if (value) { upKeys.push(name); upVals.push(seal(connectionId, name, value)); }
+          else delKeys.push(name);
+        }
+      }
+      if (!upKeys.length && !delKeys.length) return Promise.resolve();
+      return enqueue(() => withRetry('Saving Signal keys', async () => {
+        await db.query(UPSERT_AND_DELETE_SQL, [connectionId, upKeys, upVals, delKeys]);
+      }));
+    },
+  };
 
   return {
-    state: {
-      creds,
-      keys: {
-        get: async (type, ids) => {
-          const data = {};
-          await Promise.all(ids.map(async (id) => {
-            let value = await readData(pool, sessionName, `${type}-${id}`);
-            if (type === 'app-state-sync-key' && value) {
-              value = proto.Message.AppStateSyncKeyData.fromObject(value);
-            }
-            data[id] = value;
-          }));
-          return data;
-        },
-        set: async (data) => {
-          const tasks = [];
-          for (const type in data) {
-            for (const id in data[type]) {
-              const value = data[type][id];
-              const key   = `${type}-${id}`;
-              tasks.push(value ? writeData(pool, sessionName, key, value) : removeData(pool, sessionName, key));
-            }
-          }
-          await Promise.all(tasks);
-        },
-      },
-    },
-    saveCreds: async () => { await writeData(pool, sessionName, 'creds', creds); },
+    state: { creds, keys },
+    saveCreds,
+    flush: () => chain,
   };
 }
 
-module.exports = { usePostgresAuthState };
+// The only function that deletes credentials. Called by the pairing flow, and
+// only for a connection that is not linked.
+async function wipeForPairing(connectionId) {
+  await db.query('DELETE FROM gw_auth_state WHERE connection_id = $1', [connectionId]);
+}
+
+module.exports = { useEncryptedPostgresAuthState, wipeForPairing, UPSERT_AND_DELETE_SQL };

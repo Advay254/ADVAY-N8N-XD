@@ -1,0 +1,101 @@
+'use strict';
+
+// The schema creates itself on boot. There is no manual SQL and no manual
+// migration step.
+//
+// Everything runs inside ONE transaction that first takes a Postgres advisory
+// TRANSACTION lock, so two instances booting at the same time (which happens
+// during every Render deploy) queue up instead of colliding. A transaction
+// level lock is released automatically at COMMIT/ROLLBACK and, unlike a
+// session level lock, it works through connection poolers.
+//
+// Tables use the gw_ prefix. Any old wa_ tables are ignored and never touched.
+//
+// To extend the schema in a later version, append statements to STATEMENTS.
+// Every statement must be idempotent (IF NOT EXISTS).
+
+const db     = require('./pool');
+const crypto = require('../crypto');
+
+const ADVISORY_LOCK_KEY = '7348291650318472'; // arbitrary constant, fits in bigint
+
+const STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS gw_meta (
+     key        TEXT PRIMARY KEY,
+     value      TEXT NOT NULL,
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+   )`,
+
+  `CREATE TABLE IF NOT EXISTS gw_connections (
+     id                 UUID PRIMARY KEY,
+     name               TEXT NOT NULL,
+     webhook_url        TEXT,
+     webhook_secret_enc TEXT NOT NULL,
+     api_key_hash       TEXT NOT NULL,
+     phone_number       TEXT,
+     status             TEXT NOT NULL DEFAULT 'disconnected',
+     link_state         TEXT NOT NULL DEFAULT 'new' CHECK (link_state IN ('new', 'linked', 'unlinked')),
+     linked_at          TIMESTAMPTZ,
+     settings           JSONB NOT NULL DEFAULT '{}'::jsonb,
+     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+     updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+   )`,
+
+  `CREATE UNIQUE INDEX IF NOT EXISTS gw_connections_name_uq
+     ON gw_connections (lower(name))`,
+
+  `CREATE UNIQUE INDEX IF NOT EXISTS gw_connections_api_key_hash_uq
+     ON gw_connections (api_key_hash)`,
+
+  `CREATE TABLE IF NOT EXISTS gw_auth_state (
+     connection_id UUID NOT NULL REFERENCES gw_connections(id) ON DELETE CASCADE,
+     key           TEXT NOT NULL,
+     value         TEXT NOT NULL,
+     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+     PRIMARY KEY (connection_id, key)
+   )`,
+
+  `CREATE TABLE IF NOT EXISTS gw_leases (
+     connection_id UUID PRIMARY KEY REFERENCES gw_connections(id) ON DELETE CASCADE,
+     owner_id      TEXT NOT NULL,
+     expires_at    TIMESTAMPTZ NOT NULL,
+     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+   )`,
+];
+
+async function applySchema() {
+  await db.withTransaction(async (client) => {
+    await client.query("SET LOCAL statement_timeout = '30000'");
+    await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [ADVISORY_LOCK_KEY]);
+    for (const sql of STATEMENTS) {
+      await client.query(sql);
+    }
+  });
+}
+
+// The encryption key is checked against a small encrypted marker stored in
+// gw_meta. If the key was changed after data was written, every stored
+// credential would be unreadable, so we refuse to run connections and report
+// a clear reason instead of failing in confusing ways later.
+const KEY_CHECK_AAD = 'gw|meta|key_check';
+
+async function verifyEncryptionKey() {
+  let res = await db.query(`SELECT value FROM gw_meta WHERE key = 'key_check'`);
+  if (!res.rows.length) {
+    const token = crypto.encrypt('gw-key-check-ok', KEY_CHECK_AAD);
+    await db.query(
+      `INSERT INTO gw_meta (key, value) VALUES ('key_check', $1) ON CONFLICT (key) DO NOTHING`,
+      [token],
+    );
+    res = await db.query(`SELECT value FROM gw_meta WHERE key = 'key_check'`);
+  }
+  try {
+    crypto.decrypt(res.rows[0].value, KEY_CHECK_AAD);
+  } catch {
+    const err = new Error('ENCRYPTION_KEY does not match the key this database was first used with.');
+    err.code = 'ENCRYPTION_KEY_MISMATCH';
+    throw err;
+  }
+}
+
+module.exports = { applySchema, verifyEncryptionKey, STATEMENTS, ADVISORY_LOCK_KEY };

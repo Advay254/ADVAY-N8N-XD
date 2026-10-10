@@ -1,0 +1,309 @@
+'use strict';
+
+// Data access for gw_connections plus a small in-memory registry used by the
+// request path.
+//
+// The registry exists so authenticating an API request does not need a
+// database round trip every time. It holds connection rows WITHOUT secrets:
+// the API key is only ever kept as its SHA-256 hash, and the webhook signing
+// secret is not in the registry at all (it is decrypted on demand).
+//
+// API key comparison is constant time: the hash of the presented key is
+// compared against every stored hash with timingSafeEqual, with no early
+// exit, so response time does not reveal which connection (if any) matched.
+
+const crypto  = require('crypto');
+const db      = require('./pool');
+const appCrypto = require('../crypto');
+const setting = require('../../setting');
+const log     = require('../log');
+
+const EVENT_TYPES = [
+  'message.received', 'message.status', 'message.reaction', 'message.deleted',
+  'message.edited', 'status.received', 'group.participants.update', 'group.updated',
+  'call.received', 'contact.updated', 'presence.update',
+];
+const NOISY_EVENTS = ['presence.update', 'contact.updated'];
+const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{1,31}$/;
+const CREATE_LOCK_KEY = '7348291650318473';
+
+const COLS = `id, name, webhook_url, api_key_hash, phone_number, status, link_state,
+              linked_at, settings, created_at, updated_at`;
+
+function coded(code, message, status) {
+  const e = new Error(message);
+  e.code = code;
+  if (status) e.statusCode = status;
+  return e;
+}
+
+// ── Validation and normalisation ──────────────────────────────────────
+function normalizeName(raw) { return String(raw || '').trim().toLowerCase(); }
+function isValidName(name)  { return NAME_PATTERN.test(name); }
+
+function defaultSettings() {
+  return { events: EVENT_TYPES.filter(e => !NOISY_EVENTS.includes(e)), downloadMedia: true };
+}
+
+function normalizeSettings(raw, base) {
+  const start = base || defaultSettings();
+  const out = { events: start.events.slice(), downloadMedia: start.downloadMedia };
+  if (raw && typeof raw === 'object') {
+    if (Array.isArray(raw.events)) out.events = EVENT_TYPES.filter(e => raw.events.includes(e));
+    if (typeof raw.downloadMedia === 'boolean') out.downloadMedia = raw.downloadMedia;
+  }
+  return out;
+}
+
+function validateWebhookUrl(raw) {
+  const v = String(raw == null ? '' : raw).trim();
+  if (!v) return { ok: true, value: null };
+  if (v.length > 2048) return { ok: false, error: 'Webhook URL is too long.' };
+  let u;
+  try { u = new URL(v); } catch { return { ok: false, error: 'Webhook URL must be a valid http(s) URL.' }; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    return { ok: false, error: 'Webhook URL must start with http:// or https://.' };
+  }
+  return { ok: true, value: v };
+}
+
+function mapRow(r) {
+  return {
+    id: r.id,
+    name: r.name,
+    webhookUrl: r.webhook_url || null,
+    apiKeyHash: r.api_key_hash,
+    phoneNumber: r.phone_number || null,
+    status: r.status,
+    linkState: r.link_state,
+    linkedAt: r.linked_at || null,
+    settings: normalizeSettings(r.settings),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+// What the dashboard may see. Never includes the key hash.
+function publicView(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    webhookUrl: row.webhookUrl,
+    phoneNumber: row.phoneNumber,
+    linkState: row.linkState,
+    linkedAt: row.linkedAt,
+    settings: row.settings,
+    createdAt: row.createdAt,
+  };
+}
+
+// ── In-memory registry (no secrets) ───────────────────────────────────
+const REGISTRY_TTL_MS     = 10_000;
+const MISS_REFRESH_MIN_MS = 2_000;
+const registry = { rows: [], loaded: false, at: 0, nextTry: 0, lastMissRefresh: 0, loading: null };
+
+function unavailable() {
+  return coded('DB_UNAVAILABLE', 'The database is not available yet.', 503);
+}
+
+function setRegistry(rows) {
+  registry.rows = rows;
+  registry.loaded = true;
+  registry.at = Date.now();
+}
+
+function invalidateRegistry() { registry.at = 0; }
+
+function refreshRegistry() {
+  if (registry.loading) return registry.loading;
+  registry.loading = db.query(`SELECT ${COLS} FROM gw_connections ORDER BY created_at ASC`)
+    .then(res => { setRegistry(res.rows.map(mapRow)); })
+    .finally(() => { registry.loading = null; });
+  return registry.loading;
+}
+
+async function ensureFreshRegistry() {
+  const now = Date.now();
+  if (registry.loaded && (now - registry.at < REGISTRY_TTL_MS || now < registry.nextTry)) return;
+  if (!registry.loaded && now < registry.nextTry) throw unavailable();
+  try {
+    await refreshRegistry();
+    registry.nextTry = 0;
+  } catch (err) {
+    registry.nextTry = Date.now() + 5_000;
+    if (!registry.loaded) throw unavailable();
+    log.debug('Registry refresh failed; serving the last known data.', { message: err && err.message });
+  }
+}
+
+function matchHash(hash) {
+  let found = null;
+  for (const row of registry.rows) {
+    if (appCrypto.constantTimeEqualHex(row.apiKeyHash, hash)) found = row; // no early exit
+  }
+  return found;
+}
+
+async function refreshOnMiss() {
+  const now = Date.now();
+  if (now - registry.lastMissRefresh < MISS_REFRESH_MIN_MS) return;
+  registry.lastMissRefresh = now;
+  try { await refreshRegistry(); } catch { /* keep what we have */ }
+}
+
+async function resolveByApiKey(rawKey) {
+  await ensureFreshRegistry();
+  const hash = appCrypto.hashApiKey(rawKey);
+  let hit = matchHash(hash);
+  if (!hit) { await refreshOnMiss(); hit = matchHash(hash); }
+  return hit;
+}
+
+async function resolveByName(rawName) {
+  await ensureFreshRegistry();
+  const name = normalizeName(rawName);
+  let hit = registry.rows.find(r => r.name === name) || null;
+  if (!hit) {
+    await refreshOnMiss();
+    hit = registry.rows.find(r => r.name === name) || null;
+  }
+  return hit;
+}
+
+// Synchronous, may be slightly stale. Used on hot paths (webhook filtering).
+function peek(id) {
+  return registry.rows.find(r => r.id === id) || null;
+}
+
+// ── Queries ───────────────────────────────────────────────────────────
+async function listConnections() {
+  const res = await db.query(`SELECT ${COLS} FROM gw_connections ORDER BY created_at ASC`);
+  const rows = res.rows.map(mapRow);
+  setRegistry(rows);
+  return rows;
+}
+
+async function getConnection(id) {
+  const res = await db.query(`SELECT ${COLS} FROM gw_connections WHERE id = $1`, [id]);
+  return res.rows[0] ? mapRow(res.rows[0]) : null;
+}
+
+async function createConnection({ name, webhookUrl, settings }) {
+  const id            = crypto.randomUUID();
+  const apiKey        = appCrypto.generateApiKey();
+  const signingSecret = appCrypto.generateSigningSecret();
+  const secretEnc     = appCrypto.encrypt(signingSecret, `gw|webhook-secret|${id}`);
+  const cfg           = normalizeSettings(settings);
+
+  let row;
+  try {
+    row = await db.withTransaction(async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [CREATE_LOCK_KEY]);
+      const count = await client.query('SELECT count(*)::int AS n FROM gw_connections');
+      if (count.rows[0].n >= setting.MAX_CONNECTIONS) {
+        throw coded('MAX_CONNECTIONS', `The maximum of ${setting.MAX_CONNECTIONS} connections has been reached. Raise MAX_CONNECTIONS to add more.`, 409);
+      }
+      const ins = await client.query(
+        `INSERT INTO gw_connections (id, name, webhook_url, webhook_secret_enc, api_key_hash, settings)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+         RETURNING ${COLS}`,
+        [id, name, webhookUrl || null, secretEnc, appCrypto.hashApiKey(apiKey), JSON.stringify(cfg)],
+      );
+      return ins.rows[0];
+    });
+  } catch (err) {
+    if (err && err.code === '23505') throw coded('NAME_TAKEN', `A connection named "${name}" already exists.`, 409);
+    throw err;
+  }
+  invalidateRegistry();
+  return { connection: mapRow(row), apiKey, signingSecret };
+}
+
+async function updateConnection(id, { webhookUrl, settings }) {
+  const current = await getConnection(id);
+  if (!current) return null;
+  const nextUrl = webhookUrl === undefined ? current.webhookUrl : webhookUrl;
+  const nextSettings = settings === undefined ? current.settings : normalizeSettings(settings, current.settings);
+  const res = await db.query(
+    `UPDATE gw_connections SET webhook_url = $2, settings = $3::jsonb, updated_at = now()
+     WHERE id = $1 RETURNING ${COLS}`,
+    [id, nextUrl || null, JSON.stringify(nextSettings)],
+  );
+  invalidateRegistry();
+  return res.rows[0] ? mapRow(res.rows[0]) : null;
+}
+
+async function rotateApiKey(id) {
+  const apiKey = appCrypto.generateApiKey();
+  const res = await db.query(
+    `UPDATE gw_connections SET api_key_hash = $2, updated_at = now() WHERE id = $1 RETURNING id`,
+    [id, appCrypto.hashApiKey(apiKey)],
+  );
+  if (!res.rows.length) return null;
+  invalidateRegistry();
+  return apiKey;
+}
+
+const secretCache = new Map(); // id -> { secret, at }
+const SECRET_TTL_MS = 60_000;
+
+async function rotateWebhookSecret(id) {
+  const secret = appCrypto.generateSigningSecret();
+  const res = await db.query(
+    `UPDATE gw_connections SET webhook_secret_enc = $2, updated_at = now() WHERE id = $1 RETURNING id`,
+    [id, appCrypto.encrypt(secret, `gw|webhook-secret|${id}`)],
+  );
+  secretCache.delete(id);
+  return res.rows.length ? secret : null;
+}
+
+async function getWebhookSecret(id) {
+  const hit = secretCache.get(id);
+  if (hit && Date.now() - hit.at < SECRET_TTL_MS) return hit.secret;
+  const res = await db.query('SELECT webhook_secret_enc FROM gw_connections WHERE id = $1', [id]);
+  if (!res.rows.length) return null;
+  const secret = appCrypto.decrypt(res.rows[0].webhook_secret_enc, `gw|webhook-secret|${id}`);
+  secretCache.set(id, { secret, at: Date.now() });
+  return secret;
+}
+
+async function deleteConnection(id) {
+  const res = await db.query('DELETE FROM gw_connections WHERE id = $1 RETURNING id', [id]);
+  secretCache.delete(id);
+  invalidateRegistry();
+  return res.rows.length > 0;
+}
+
+async function markLinked(id, phone) {
+  await db.query(
+    `UPDATE gw_connections
+        SET link_state = 'linked', status = 'connected', phone_number = $2,
+            linked_at = COALESCE(linked_at, now()), updated_at = now()
+      WHERE id = $1`,
+    [id, phone || null],
+  );
+  invalidateRegistry();
+}
+
+async function markUnlinked(id) {
+  await db.query(
+    `UPDATE gw_connections
+        SET link_state = 'unlinked', status = 'logged_out', phone_number = NULL, updated_at = now()
+      WHERE id = $1`,
+    [id],
+  );
+  invalidateRegistry();
+}
+
+async function setStatus(id, status) {
+  await db.query('UPDATE gw_connections SET status = $2, updated_at = now() WHERE id = $1', [id, status]);
+}
+
+module.exports = {
+  EVENT_TYPES, NOISY_EVENTS,
+  normalizeName, isValidName, normalizeSettings, defaultSettings, validateWebhookUrl, publicView,
+  resolveByApiKey, resolveByName, peek, invalidateRegistry,
+  listConnections, getConnection, createConnection, updateConnection,
+  rotateApiKey, rotateWebhookSecret, getWebhookSecret, deleteConnection,
+  markLinked, markUnlinked, setStatus,
+};
