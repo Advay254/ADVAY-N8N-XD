@@ -7,16 +7,25 @@
 // single instance. A restart just means logging back in — the WhatsApp
 // session itself is unaffected, this only gates the admin UI.
 
-const crypto  = require('crypto');
-const setting = require('../setting');
+const crypto    = require('crypto');
+const setting   = require('../setting');
+const appCrypto = require('./crypto');
 
 const COOKIE_NAME = 'advix_admin';
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
+// The signing key is derived (HKDF) from ENCRYPTION_KEY with a context label
+// that is distinct from the one used for data encryption, so the two keys are
+// unrelated even though they share a root. ADMIN_PASSWORD is mixed into the
+// salt so changing the password still invalidates every existing cookie.
+let cachedKey = null;
 function secretKey() {
-  // Combines two already-required secrets rather than introducing a third
-  // env var just for cookie signing.
-  return `${setting.API_KEY}::${setting.ADMIN_PASSWORD}`;
+  if (!cachedKey) {
+    const salt = crypto.createHash('sha256').update(`admin-cookie|${setting.ADMIN_PASSWORD}`).digest();
+    const ikm  = Buffer.from(setting.ENCRYPTION_KEY, 'utf8');
+    cachedKey = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, appCrypto.LABEL_ADMIN_COOKIE, 32));
+  }
+  return cachedKey;
 }
 
 function sign(payload) {
@@ -32,6 +41,7 @@ function issueToken() {
 function verifyToken(token) {
   if (!token || typeof token !== 'string' || !token.includes('.')) return false;
   const [expiresStr, sig] = token.split('.');
+  if (!/^[0-9a-f]+$/i.test(sig || '')) return false;
   const expires = Number(expiresStr);
   if (!expires || Number.isNaN(expires) || expires < Date.now()) return false;
   const expected = sign(`admin.${expires}`);

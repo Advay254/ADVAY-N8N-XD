@@ -1,50 +1,116 @@
 'use strict';
 
-const setting = require('../setting');
-const { hasValidAdminSession } = require('./adminAuth'); // [PATCH]
+const { hasValidAdminSession } = require('./adminAuth');
+const db            = require('./db/pool');
+const connectionsDb = require('./db/connections');
+const { getConnectionStatus } = require('./connection');
 
-function authMiddleware(req, res, next) {
-  if (setting.API_KEY === 'changeme') {
-    console.warn('⚠️  API_KEY is still "changeme". Set a secure key in your env vars.');
-  }
-  const provided = req.headers['x-api-key'] || req.query.api_key;
-  if (!provided || provided !== setting.API_KEY) {
-    return res.status(401).json({ success: false, error: 'Unauthorized — provide a valid X-API-Key header.' });
-  }
-  next();
+// ── Failed-key throttle (per IP) ──────────────────────────────────────
+const FAIL_WINDOW_MS = 5 * 60_000;
+const FAIL_MAX       = 30;
+const failures = new Map(); // ip -> { count, since }
+
+function tooManyFailures(req) {
+  const rec = failures.get(req.ip);
+  if (!rec) return false;
+  if (Date.now() - rec.since > FAIL_WINDOW_MS) { failures.delete(req.ip); return false; }
+  return rec.count >= FAIL_MAX;
+}
+function noteFailure(req) {
+  const now = Date.now();
+  const rec = failures.get(req.ip);
+  if (!rec || now - rec.since > FAIL_WINDOW_MS) failures.set(req.ip, { count: 1, since: now });
+  else rec.count += 1;
+  if (failures.size > 5000) failures.delete(failures.keys().next().value);
 }
 
-// [PATCH] Accepts EITHER the existing X-API-Key header (unchanged, for n8n
-// and other API callers) OR a valid admin dashboard session cookie (for
-// the browser dashboard, which never needs to know the API_KEY at all).
-function requireAdminOrApiKey(req, res, next) {
-  const provided = req.headers['x-api-key'] || req.query.api_key;
-  if (provided && provided === setting.API_KEY) return next();
+function dbUnavailable(res) {
+  const s = db.publicState();
+  return res.status(503).json({
+    success: false,
+    error: `The database is not ready (state: ${s.state}). Retry shortly.`,
+    database: s,
+  });
+}
+
+// Blocks management routes while the database is down.
+function requireDb(req, res, next) {
+  if (db.isReady()) return next();
+  return dbUnavailable(res);
+}
+
+// Admin dashboard login only (cookie).
+function requireAdmin(req, res, next) {
   if (hasValidAdminSession(req)) return next();
-  return res.status(401).json({ success: false, error: 'Unauthorized — sign in or provide a valid X-API-Key header.' });
+  return res.status(401).json({ success: false, error: 'Unauthorized: sign in to the dashboard.' });
 }
 
-// [PATCH] Browser-navigation guard for the admin dashboard HTML page
-// itself — redirects to /login instead of returning bare JSON, since this
-// is a page load, not an API call.
+// Browser-navigation guard for the dashboard HTML page itself.
 function requireAdminPage(req, res, next) {
   if (hasValidAdminSession(req)) return next();
   return res.redirect('/login');
 }
 
-// [PATCH] Resolves req.sessionName from the :name route param when mounted
-// at /sessions/:name/..., defaulting to 'default' for the existing
-// unscoped mount points (e.g. plain /send, /chats). Must run before
-// checkConnection (and before route handlers that read req.sessionName)
-// on any router mounted both ways.
-function resolveSession(req, res, next) {
-  req.sessionName = req.params.name || 'default';
-  next();
+/**
+ * Resolves WHICH connection a request acts on, and proves the caller may.
+ *
+ *  - X-API-Key header: the key identifies exactly one connection and the
+ *    request acts on it. If the path also names a connection
+ *    (/sessions/:name/...) it must be that same connection, otherwise 403, so
+ *    a key can never touch another connection. A bad key is a 401 even if an
+ *    admin cookie is also present. Keys in the query string are not accepted.
+ *  - Admin cookie: must name the connection through /sessions/:name/...
+ *    An unscoped path gets a clear error saying which form to use. A name that
+ *    does not exist is a 404 (nothing is created).
+ *
+ * Sets req.connection (registry row, no secrets), req.connId, req.authKind.
+ */
+async function connectionAuth(req, res, next) {
+  try {
+    const nameParam = req.params && req.params.name ? connectionsDb.normalizeName(req.params.name) : null;
+    const header = req.headers['x-api-key'];
+
+    if (header) {
+      if (tooManyFailures(req)) {
+        return res.status(429).json({ success: false, error: 'Too many failed attempts. Try again in a few minutes.' });
+      }
+      const row = await connectionsDb.resolveByApiKey(String(header));
+      if (!row) {
+        noteFailure(req);
+        return res.status(401).json({ success: false, error: 'Unauthorized: invalid API key.' });
+      }
+      if (nameParam && nameParam !== row.name) {
+        return res.status(403).json({ success: false, error: 'This API key belongs to a different connection.' });
+      }
+      req.connection = row; req.connId = row.id; req.authKind = 'key';
+      return next();
+    }
+
+    if (hasValidAdminSession(req)) {
+      if (!nameParam) {
+        return res.status(400).json({
+          success: false,
+          error: 'No connection specified. Call /sessions/<connection-name>/... when signed in to the dashboard, or send a connection API key in the X-API-Key header.',
+        });
+      }
+      const row = await connectionsDb.resolveByName(nameParam);
+      if (!row) return res.status(404).json({ success: false, error: `No connection named "${nameParam}".` });
+      req.connection = row; req.connId = row.id; req.authKind = 'admin';
+      return next();
+    }
+
+    return res.status(401).json({
+      success: false,
+      error: 'Unauthorized: send a connection API key in the X-API-Key header, or sign in to the dashboard.',
+    });
+  } catch (err) {
+    if (err && err.code === 'DB_UNAVAILABLE') return dbUnavailable(res);
+    return next(err);
+  }
 }
 
 function checkConnection(req, res, next) {
-  const { getConnectionStatus } = require('./connection');
-  const { status } = getConnectionStatus(req.sessionName || 'default');
+  const { status } = getConnectionStatus(req.connId);
   if (status !== 'connected') {
     return res.status(503).json({
       success: false,
@@ -55,4 +121,4 @@ function checkConnection(req, res, next) {
   next();
 }
 
-module.exports = { authMiddleware, requireAdminOrApiKey, requireAdminPage, checkConnection, resolveSession };
+module.exports = { requireDb, requireAdmin, requireAdminPage, connectionAuth, checkConnection };

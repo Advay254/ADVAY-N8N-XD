@@ -1,370 +1,593 @@
 'use strict';
 
+// Runtime manager for WhatsApp sockets, one per connection.
+//
+// Ownership rules (these are the point of this file):
+//   - A socket is only ever created while THIS instance holds the
+//     connection's lease in gw_leases. During a deploy the old and new
+//     instance overlap, and two sockets on one account kick each other off.
+//   - A single supervisor loop (every few seconds) renews the leases we hold,
+//     acquires leases for linked connections, and (re)connects them. If a
+//     lease can no longer be proven (taken over, or not renewed in time) the
+//     socket is closed immediately, without logging out.
+//   - Credentials are wiped in exactly one place: beginPairing(), and only for
+//     a connection that is not linked. Logout, disconnects, reconnects and
+//     redeploys never delete credentials.
+//   - State is only created for connections that exist in the database. A
+//     name or id that does not exist never gets an empty in-memory state.
+//
+// Pairing is by phone-number code only (no QR).
+
+const os      = require('os');
+const crypto  = require('crypto');
+const pino    = require('pino');
 const {
   default: makeWASocket,
-  useMultiFileAuthState,
   DisconnectReason,
   makeCacheableSignalKeyStore,
   jidNormalizedUser,
   Browsers,
 } = require('@whiskeysockets/baileys');
 
-const pino      = require('pino');
-const path      = require('path');
-const fs        = require('fs-extra');
-const chalk     = require('chalk');
+const setting       = require('../setting');
+const log           = require('./log');
+const db            = require('./db/pool');
+const connectionsDb = require('./db/connections');
+const leases        = require('./db/leases');
+const { useEncryptedPostgresAuthState, wipeForPairing } = require('./db/authState');
+const { handleEvents } = require('./handler');
+const store         = require('./store');
+const webhook       = require('./webhook');
+const rateLimiter   = require('./rateLimiter');
 
-const { handleEvents }           = require('./handler');
-const { bindToSock, getMessage } = require('./store');
-const setting                    = require('../setting');
-const { pool, isDbEnabled }      = require('./db/pool');
-const { usePostgresAuthState }   = require('./db/authState');
-const { DEFAULT_SESSION, listNamedSessions, updateNamedSession } = require('./db/sessions'); // [PATCH]
+const OWNER_ID          = `${os.hostname()}:${process.pid}:${crypto.randomBytes(4).toString('hex')}`;
+const TICK_MS           = 5_000;
+const LEASE_TTL_MS      = leases.LEASE_TTL_SEC * 1000;
+const LEASE_SAFETY_MS   = 5_000;
+const RECONNECT_BASE_MS = 5_000;
+const RECONNECT_MAX_MS  = 300_000;
+const REPLACED_COOLDOWN_MS = 60_000;
 
-const SESSION_DIR   = path.join(__dirname, '../session');
-const CREDS_PATH    = path.join(SESSION_DIR, 'creds.json');
-const MAX_RECONNECT = 10;
+const states = new Map(); // connection id -> runtime state
+let stopping  = false;
+let tickTimer = null;
+let ticking   = false;
+let tickAgain = false;
 
-// [PATCH] Multi-session support — one entry per connected WhatsApp account.
-// "default" is always the env-driven session (SESSION_ID/WEBHOOK_URL);
-// every exported function below defaults its sessionName param to it, so
-// every existing call site (send.js, chats.js, pair.js, etc.) keeps working
-// completely unchanged for anyone not using additional sessions.
-// Pairing-code only — no QR support. Each session's status is one of:
-// 'disconnected' | 'connecting' | 'connected'
-const sessions = new Map();
-
-function getState(sessionName) {
-  if (!sessions.has(sessionName)) {
-    sessions.set(sessionName, {
-      sock:            null,
-      status:          'disconnected',
-      user:            null,
-      reconnectCount:  0,
-      socketCreatedAt: 0,
-    });
-  }
-  return sessions.get(sessionName);
+class PairingError extends Error {
+  constructor(statusCode, message) { super(message); this.statusCode = statusCode; }
 }
 
-function getSock(sessionName = DEFAULT_SESSION)             { return getState(sessionName).sock; }
-function getConnectionStatus(sessionName = DEFAULT_SESSION) {
-  const s = getState(sessionName);
-  return { status: s.status, user: s.user };
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+function withTimeout(promise, ms) {
+  let timer;
+  const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), ms); });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
 }
 
-// [PATCH] Live status for every session currently tracked in memory — used
-// by the dashboard's Sessions tab to merge with the persisted wa_sessions
-// registry (registry has webhook_url/phone_number; this has the real-time
-// connection state).
+// ── State ─────────────────────────────────────────────────────────────
+function newState(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    linkState: row.linkState,      // 'new' | 'linked' | 'unlinked'
+    sock: null,
+    authStore: null,
+    status: 'disconnected',        // 'disconnected' | 'connecting' | 'connected'
+    user: null,
+    held: false,
+    leaseValidUntil: 0,
+    pairing: false,
+    beginning: false,
+    connecting: false,
+    nextAttemptAt: 0,
+    reconnectCount: 0,
+    socketCreatedAt: 0,
+    linkDirty: false,
+    lastError: null,
+    deleted: false,
+  };
+}
+
+function ensureState(row) {
+  let s = states.get(row.id);
+  if (!s) { s = newState(row); states.set(row.id, s); }
+  s.name = row.name;
+  return s;
+}
+
+function wantsRunning(s) {
+  return s.linkState === 'linked' || s.pairing;
+}
+
+function publicStatus(s) {
+  if (s.status !== 'disconnected') return s.status;
+  if (wantsRunning(s) && !s.held) return 'standby';
+  if (s.linkState === 'unlinked') return 'logged_out';
+  return 'disconnected';
+}
+
+function getSock(id) { const s = states.get(id); return s ? s.sock : null; }
+
+function getConnectionStatus(id) {
+  const s = states.get(id);
+  if (!s) return { status: 'disconnected', user: null };
+  return { status: publicStatus(s), user: s.user };
+}
+
+function getRuntimeInfo(id) {
+  const s = states.get(id);
+  if (!s) return { status: 'disconnected', user: null, leaseHeld: false, lastError: null };
+  return { status: publicStatus(s), user: s.user, leaseHeld: s.held, lastError: s.lastError };
+}
+
 function getAllLiveStatuses() {
   const out = {};
-  for (const [name, s] of sessions.entries()) {
-    out[name] = { status: s.status, user: s.user };
-  }
+  for (const s of states.values()) out[s.id] = { status: publicStatus(s), user: s.user };
   return out;
 }
 
-/**
- * hasCredentials() checks creds.registered — NOT creds.me, and not just file
- * existence.
- *
- * Baileys creates creds.json immediately on first useMultiFileAuthState()
- * call with registered: false, so a plain fs.existsSync() check would
- * always return true after the first connect attempt.
- *
- * creds.me is NOT a safe signal either, even though it looks like one.
- * sock.requestPairingCode() sets authState.creds.me and saves it to disk
- * the moment a code is requested — before WhatsApp has confirmed anything.
- * authState.creds.registered is only ever set to true deep inside Baileys'
- * own handling of a genuine, server-confirmed pairing response — that's
- * the one real signal.
- */
-async function hasCredentials(sessionName = DEFAULT_SESSION) {
-  // DB-backed check — mirrors the exact same registered:true signal, just
-  // read from wa_auth_state instead of creds.json. [PATCH] now scoped per
-  // session so checking one session's credentials can never be fooled by
-  // another session's row.
-  if (isDbEnabled()) {
-    try {
-      const res = await pool.query('SELECT value FROM wa_auth_state WHERE session_name = $1 AND key = $2', [sessionName, 'creds']);
-      if (!res.rows.length) return false;
-      return res.rows[0].value?.registered === true;
-    } catch {
-      return false;
-    }
-  }
-  // File-based path only ever applies to the default session — named
-  // sessions require DATABASE_URL by design (enforced at creation time).
-  try {
-    if (!fs.existsSync(CREDS_PATH)) return false;
-    const creds = JSON.parse(fs.readFileSync(CREDS_PATH, 'utf8'));
-    return creds.registered === true;
-  } catch {
-    return false;
+// ── Leases ────────────────────────────────────────────────────────────
+async function acquireLease(s) {
+  const startedAt = Date.now();
+  const ok = await leases.tryAcquire(s.id, OWNER_ID);
+  if (ok) { s.held = true; s.leaseValidUntil = startedAt + LEASE_TTL_MS - LEASE_SAFETY_MS; }
+  return ok;
+}
+
+async function releaseLease(s) {
+  s.held = false;
+  s.leaseValidUntil = 0;
+  try { await leases.release(s.id, OWNER_ID); }
+  catch (err) { log.debug('Could not release a lease; it will expire on its own.', { message: err && err.message }); }
+}
+
+function loseLease(s, why) {
+  log.warn(`Stopping the socket for connection "${s.name}": ${why}.`);
+  s.held = false;
+  s.leaseValidUntil = 0;
+  s.pairing = false;
+  stopSocket(s);
+}
+
+function enforceLeaseDeadlines() {
+  const now = Date.now();
+  for (const s of states.values()) {
+    if (s.held && now > s.leaseValidUntil) loseLease(s, 'its lease could not be renewed in time');
   }
 }
 
-/**
- * Version fetch — deliberately NOT using Baileys' own fetchLatestBaileysVersion().
- *
- * That helper (as of the current Baileys source) fetches Defaults/index.ts
- * — the raw TypeScript file — and regex-matches a specific line number to
- * pull the version array out of source code. That's fragile: it breaks
- * silently (falls back with no visible warning) if upstream ever
- * reformats that file. FEE-XMD and Toxic-MD both sidestep this entirely by
- * fetching Defaults/baileys-version.json directly — a small, stable, actual
- * JSON file meant for exactly this — with an explicit, logged fallback if
- * the fetch fails for any reason. Copying that approach exactly.
- */
+// Closes the socket WITHOUT logging out of WhatsApp.
+function stopSocket(s) {
+  const sock = s.sock;
+  s.sock = null;
+  s.status = 'disconnected';
+  s.user = null;
+  if (sock) {
+    try { sock.end(undefined); } catch (err) { log.debug('Socket close error', { message: err && err.message }); }
+  }
+}
+
+// ── WhatsApp version ──────────────────────────────────────────────────
+// Not using Baileys' own fetchLatestBaileysVersion(): it regex-matches a line
+// of TypeScript source and breaks silently if upstream reformats the file.
+// This reads the small JSON file meant for the purpose and falls back loudly.
+const VERSION_URL      = 'https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/baileys-version.json';
+const FALLBACK_VERSION = [2, 3000, 1015901307];
+let versionCache = { value: null, at: 0 };
+
 async function fetchVersion() {
+  if (versionCache.value && Date.now() - versionCache.at < 3_600_000) return versionCache.value;
   try {
-    const res = await fetch('https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/baileys-version.json');
+    const res = await fetch(VERSION_URL, { signal: AbortSignal.timeout(8_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     if (!Array.isArray(json.version) || json.version.length < 3) throw new Error('malformed version.json');
+    versionCache = { value: json.version, at: Date.now() };
     return json.version;
   } catch (err) {
-    const fallback = [2, 3000, 1015901307];
-    console.log(chalk.yellow(`⚠️  Failed to fetch latest Baileys version (${err.message}), using fallback: ${fallback.join('.')}`));
-    return fallback;
+    log.warn(`Could not fetch the latest WhatsApp Web version (${err.message}); using ${FALLBACK_VERSION.join('.')}.`);
+    return FALLBACK_VERSION;
   }
 }
 
-async function connectToWhatsApp(sessionName = DEFAULT_SESSION) {
-  const state = getState(sessionName);
-  const label = sessionName === DEFAULT_SESSION ? '' : ` [${sessionName}]`;
-
-  // ── Reentrancy guard ──────────────────────────────────────────────
-  // If a socket is already active or starting up, reuse it instead of
-  // creating a second one — avoids two callers racing to read/write
-  // creds under the same identity.
-  if (state.status === 'connecting') {
-    console.log(chalk.yellow(`⏳ A connection attempt is already active${label} — reusing it.`));
-    return state.sock;
-  }
-
-  state.status = 'connecting';
-  console.log(chalk.blue(`🔄 Connecting to WhatsApp${label}…`));
-
-  const version                         = await fetchVersion();
-  const { state: authState, saveCreds } = isDbEnabled()
-    ? await usePostgresAuthState(pool, sessionName)   // [PATCH] scoped per session
-    : await useMultiFileAuthState(SESSION_DIR);
-  // TEMPORARY: debug-level logging so we can see WhatsApp's actual raw
-  // protocol responses during the handshake/pairing exchange, instead of
-  // inferring what happened from a generic phone-side error message.
-  // Switch DEBUG_BAILEYS=false (or remove the env var) once this is
-  // diagnosed — debug logs are verbose and will fill up Render's log
-  // volume fast.
-  const debugMode    = process.env.DEBUG_BAILEYS === 'true';
-  const silentLogger = pino({ level: debugMode ? 'debug' : 'silent' });
-
-  // Full config below matches a known-working reference implementation
-  // field for field (not just the fields that seemed relevant) — after a
-  // few rounds of fixing individual fields and still hitting "Couldn't
-  // link device", the reliable move is parity with something proven to
-  // work end-to-end rather than more isolated guesses.
-  const sock = makeWASocket({
-    version,
-    logger:                         silentLogger,
-    printQRInTerminal:              false,
-    browser:                        Browsers.macOS('Chrome'), // exact string match required, see note below
-    syncFullHistory:                false,
-    markOnlineOnConnect:            false,
-    connectTimeoutMs:               60_000,
-    defaultQueryTimeoutMs:          60_000,
-    // Baileys starts an internal ref-refresh cycle (first ref lives 60s,
-    // every one after only 20s) the moment the socket registers —
-    // regardless of whether pairing is by QR or by code. Once the refs
-    // run out it kills the connection with "QR refs attempts ended",
-    // even mid-pairing. Default total runway is under 2 minutes from
-    // connect, which isn't enough time for a real person to load the
-    // page, type their number, unlock their phone, and enter the code.
-    // This extends every ref's lifetime so the connection survives that.
-    qrTimeout:                      10 * 60_000,
-    keepAliveIntervalMs:            25_000,
-    generateHighQualityLinkPreview: true,
-    emitOwnEvents:                  true,
-    fireInitQueries:                true,
-    retryRequestDelayMs:            250,
-    maxMsgRetryCount:                5,
-    userDevicesCache:               new Map(),
-    transactionOpts:                { maxCommitRetries: 3, delayBetweenTriesMs: 500 },
-    auth: {
-      creds: authState.creds,
-      keys:  makeCacheableSignalKeyStore(authState.keys, silentLogger),
-    },
-    // Rewrites legacy buttons/template/list messages into a view-once
-    // wrapper so newer WhatsApp clients still render them. Unrelated to
-    // pairing, but ported for parity since this bot relays arbitrary
-    // message types on behalf of n8n.
-    patchMessageBeforeSending: (message) => {
-      try {
-        if (!message || typeof message !== 'object') return message;
-        const hasLegacyInteractive = !!message.buttonsMessage || !!message.templateMessage || !!message.listMessage;
-        if (!hasLegacyInteractive) return message;
-        if (message.viewOnceMessage || message.ephemeralMessage) return message;
-        return { viewOnceMessage: { message: { messageContextInfo: { deviceListMetadataVersion: 2, deviceListMetadata: {} }, ...message } } };
-      } catch {
-        return message;
-      }
-    },
-    getMessage: async (key) => {
-      const msg = getMessage(jidNormalizedUser(key.remoteJid), key.id);
-      return msg?.message || undefined;
-    },
-  });
-
-  state.sock            = sock;
-  state.socketCreatedAt = Date.now();
-
-  sock.ev.on('creds.update', saveCreds);
-  bindToSock(sock, sessionName); // [PATCH]
-  handleEvents(sock, sessionName); // [PATCH]
-
-  sock.ev.on('connection.update', async (update) => {
-    const { connection, lastDisconnect } = update;
-    // No QR handling — this bot pairs by phone number/code only.
-
-    if (connection === 'open') {
-      state.status         = 'connected';
-      state.reconnectCount = 0;
-      state.user = {
-        id:    sock.user.id,
-        name:  sock.user.name || '',
-        phone: sock.user.id.split(':')[0],
-      };
-      console.log(chalk.green(`✅ WhatsApp connected${label} — ${state.user.name} (${state.user.phone})`));
-      if (sessionName !== DEFAULT_SESSION && isDbEnabled()) { // [PATCH]
-        await updateNamedSession(sessionName, { status: 'connected', phoneNumber: state.user.phone }).catch(() => null);
-      }
-    }
-
-    if (connection === 'close') {
-      state.status = 'disconnected';
-      state.sock   = null;
-      if (sessionName !== DEFAULT_SESSION && isDbEnabled()) { // [PATCH]
-        await updateNamedSession(sessionName, { status: 'disconnected' }).catch(() => null);
-      }
-
-      const code      = lastDisconnect?.error?.output?.statusCode;
-      const loggedOut = code === DisconnectReason.loggedOut || code === 401;
-
-      if (loggedOut) {
-        if (!(await hasCredentials(sessionName))) {
-          console.log(chalk.yellow(`⚠️  WhatsApp rejected connection${label} (not yet paired).`));
-          console.log(chalk.cyan(`   Open ${setting.BASE_URL}/dashboard to start a fresh session.`));
-        } else {
-          console.log(chalk.red(`❌ Logged out by WhatsApp${label}. Re-pair from the dashboard.`));
-        }
-        return;
-      }
-
-      // Never auto-reconnect before pairing is complete.
-      // Repeated unauthenticated connections trigger WA 401 bans.
-      if (!(await hasCredentials(sessionName))) {
-        console.log(chalk.yellow(`⚠️  Connection dropped${label} before pairing was completed.`));
-        console.log(chalk.cyan(`   Open ${setting.BASE_URL}/dashboard and click "Generate code" to try again.`));
-        return;
-      }
-
-      if (state.reconnectCount >= MAX_RECONNECT) {
-        console.log(chalk.red(`❌ Gave up after ${MAX_RECONNECT} reconnect attempts${label}.`));
-        return;
-      }
-
-      state.reconnectCount++;
-      const delay = Math.min(5_000 * Math.pow(2, state.reconnectCount - 1), 60_000);
-      console.log(chalk.yellow(
-        `🔄 Reconnecting${label} in ${delay / 1000}s (attempt ${state.reconnectCount}/${MAX_RECONNECT})…`,
-      ));
-      setTimeout(() => {
-        connectToWhatsApp(sessionName).catch(err =>
-          console.error(chalk.red(`Reconnect error${label}:`), err.message),
-        );
-      }, delay);
-    }
-  });
-
-  return sock;
+// ── Socket lifecycle ──────────────────────────────────────────────────
+function backoffMs(count) {
+  return Math.min(RECONNECT_BASE_MS * Math.pow(2, Math.max(0, count - 1)), RECONNECT_MAX_MS);
 }
 
-/**
- * ensureConnecting()
- *
- * Called before requesting a pairing code. Waits out whatever's left of a
- * fixed handshake-settle window (default 3000ms, matching the flat delay
- * used before requestPairingCode() in both reference implementations)
- * before handing the socket back — calling requestPairingCode() before
- * WhatsApp's Noise handshake actually finishes sends a request that looks
- * successful client-side but WhatsApp silently can't decrypt, which is the
- * "code generates, phone never notified" failure mode. An already-alive
- * socket (e.g. from server startup) that's past this window isn't delayed
- * further.
- */
-const HANDSHAKE_SETTLE_MS = parseInt(process.env.HANDSHAKE_SETTLE_MS || '3000', 10);
-
-async function ensureConnecting(sessionName = DEFAULT_SESSION) {
-  const state = getState(sessionName);
-  if (state.status === 'connected') return state.sock;
-
-  if (state.status === 'disconnected') {
-    if (isDbEnabled()) {
-      // [PATCH] Scoped to this session only — the original single-session
-      // version wiped the ENTIRE wa_auth_state table here, which would have
-      // silently destroyed every other session's credentials the moment
-      // any one session needed a fresh pairing attempt. Fixed as part of
-      // multi-session support.
-      await pool.query('DELETE FROM wa_auth_state WHERE session_name = $1', [sessionName]);
-    } else {
-      await fs.emptyDir(SESSION_DIR);
-    }
-    await connectToWhatsApp(sessionName);
-  } else {
-    for (let i = 0; i < 20; i++) {
-      if (state.status === 'connected' || state.sock) break;
-      await new Promise(r => setTimeout(r, 200));
-    }
-  }
-
-  if (state.status === 'connected') return state.sock;
-  if (!state.sock) return state.sock;
-
-  const elapsed      = Date.now() - state.socketCreatedAt;
-  const stillNeeded  = HANDSHAKE_SETTLE_MS - elapsed;
-  if (stillNeeded > 0) {
-    console.log(chalk.blue(`⏳ Waiting ${stillNeeded}ms for WhatsApp handshake to settle before requesting a code…`));
-    await new Promise(r => setTimeout(r, stillNeeded));
-  }
-
-  return state.sock;
+function wake() {
+  if (stopping) return;
+  setImmediate(() => { tick().catch(() => {}); });
 }
 
-// [PATCH] Called once at boot — connects "default" (as always) plus every
-// named session that's already been paired before. Sessions that were
-// registered but never completed pairing are left alone until an admin
-// explicitly starts pairing for them from the dashboard.
-async function connectAllKnownSessions() {
-  await connectToWhatsApp(DEFAULT_SESSION);
+async function connectSocket(id) {
+  const s = states.get(id);
+  if (!s || s.deleted || stopping) return null;
+  if (s.connecting || s.status === 'connecting' || s.status === 'connected') return s.sock;
+  if (!s.held) throw new Error('This instance does not hold the lease for the connection.');
 
-  if (!isDbEnabled()) return;
+  s.connecting = true;
+  s.status = 'connecting';
+  s.lastError = null;
+  log.info(`Connecting WhatsApp for "${s.name}".`);
 
   try {
-    const named = await listNamedSessions();
-    for (const row of named) {
-      const paired = await hasCredentials(row.name);
-      if (paired) {
-        connectToWhatsApp(row.name).catch(err =>
-          console.error(chalk.red(`Failed to reconnect session [${row.name}]:`), err.message),
-        );
+    // Make sure the previous socket's last credential writes are stored
+    // before the next socket reads them back.
+    if (s.authStore) await s.authStore.flush().catch(() => {});
+
+    const version   = await fetchVersion();
+    const authStore = await useEncryptedPostgresAuthState(id);
+
+    if (s.deleted || stopping || !s.held) { s.status = 'disconnected'; return null; }
+
+    const silentLogger = pino({ level: log.isDebug() ? 'debug' : 'silent' });
+
+    const sock = makeWASocket({
+      version,
+      logger:                         silentLogger,
+      printQRInTerminal:              false,
+      browser:                        Browsers.macOS('Chrome'),
+      syncFullHistory:                false,
+      markOnlineOnConnect:            false,
+      connectTimeoutMs:               60_000,
+      defaultQueryTimeoutMs:          60_000,
+      // Baileys runs an internal QR-ref cycle even for pairing-code logins and
+      // closes the connection when the refs run out. This keeps the socket
+      // alive long enough for a person to type the code on their phone.
+      qrTimeout:                      10 * 60_000,
+      keepAliveIntervalMs:            25_000,
+      generateHighQualityLinkPreview: true,
+      emitOwnEvents:                  true,
+      fireInitQueries:                true,
+      retryRequestDelayMs:            250,
+      maxMsgRetryCount:               5,
+      userDevicesCache:               new Map(),
+      transactionOpts:                { maxCommitRetries: 3, delayBetweenTriesMs: 500 },
+      auth: {
+        creds: authStore.state.creds,
+        keys:  makeCacheableSignalKeyStore(authStore.state.keys, silentLogger),
+      },
+      // Rewrites legacy buttons/template/list messages into a view-once
+      // wrapper so newer WhatsApp clients still render them.
+      patchMessageBeforeSending: (message) => {
+        try {
+          if (!message || typeof message !== 'object') return message;
+          const legacy = !!message.buttonsMessage || !!message.templateMessage || !!message.listMessage;
+          if (!legacy) return message;
+          if (message.viewOnceMessage || message.ephemeralMessage) return message;
+          return { viewOnceMessage: { message: { messageContextInfo: { deviceListMetadataVersion: 2, deviceListMetadata: {} }, ...message } } };
+        } catch { return message; }
+      },
+      getMessage: async (key) => {
+        const msg = store.getMessage(jidNormalizedUser(key.remoteJid), key.id, id);
+        return msg?.message || undefined;
+      },
+    });
+
+    s.authStore       = authStore;
+    s.sock            = sock;
+    s.socketCreatedAt = Date.now();
+
+    sock.ev.on('creds.update', authStore.saveCreds);
+    store.bindToSock(sock, id);
+    handleEvents(sock, id);
+    sock.ev.on('connection.update', (update) => {
+      onConnectionUpdate(s, sock, update).catch(err =>
+        log.error('Connection update handler failed', { connection: s.name, message: err && err.message }));
+    });
+
+    return sock;
+  } catch (err) {
+    s.status = 'disconnected';
+    s.sock = null;
+    s.lastError = (err && err.message) || 'Unknown error';
+    s.reconnectCount += 1;
+    s.nextAttemptAt = Date.now() + backoffMs(s.reconnectCount);
+    log.warn(`Could not start the WhatsApp socket for "${s.name}".`, { code: err && err.code, message: err && err.message });
+    throw err;
+  } finally {
+    s.connecting = false;
+  }
+}
+
+async function onConnectionUpdate(s, sock, update) {
+  if (s.sock !== sock) return; // an old socket we already replaced or stopped
+  const { connection, lastDisconnect } = update;
+
+  if (connection === 'open') {
+    const jid = (sock.user && sock.user.id) || '';
+    s.status         = 'connected';
+    s.reconnectCount = 0;
+    s.nextAttemptAt  = 0;
+    s.pairing        = false;
+    s.lastError      = null;
+    s.linkState      = 'linked';
+    s.user = {
+      id:    jid,
+      name:  (sock.user && sock.user.name) || '',
+      phone: jid.split('@')[0].split(':')[0],
+    };
+    log.info(`WhatsApp connected for "${s.name}".`, { phone: s.user.phone });
+    try {
+      await connectionsDb.markLinked(s.id, s.user.phone);
+      s.linkDirty = false;
+    } catch (err) {
+      s.linkDirty = true; // retried by the supervisor
+      log.warn('Could not record the linked state; will retry.', { message: err && err.message });
+    }
+    return;
+  }
+
+  if (connection !== 'close') return;
+
+  const code = lastDisconnect && lastDisconnect.error && lastDisconnect.error.output
+    ? lastDisconnect.error.output.statusCode : undefined;
+  const detail = (lastDisconnect && lastDisconnect.error && lastDisconnect.error.message) || '';
+
+  s.sock   = null;
+  s.status = 'disconnected';
+  s.user   = null;
+  s.lastError = detail ? `Disconnected (${code || 'no code'}): ${detail}` : `Disconnected (${code || 'no code'})`;
+  connectionsDb.setStatus(s.id, 'disconnected').catch(() => {});
+
+  if (code === DisconnectReason.loggedOut) {
+    s.pairing = false;
+    s.nextAttemptAt = Infinity; // never auto-reconnect a logged-out connection
+    if (s.linkState === 'linked') {
+      s.linkState = 'unlinked';
+      log.warn(`WhatsApp logged out connection "${s.name}". Link it again from the dashboard.`);
+      connectionsDb.markUnlinked(s.id).catch(err =>
+        log.warn('Could not record the unlinked state.', { message: err && err.message }));
+    } else {
+      log.warn(`WhatsApp rejected connection "${s.name}" before pairing completed.`);
+    }
+    return;
+  }
+
+  // Never reconnect before pairing is complete: repeated unauthenticated
+  // connections can get a number flagged.
+  const registered = !!(s.authStore && s.authStore.state.creds.registered === true);
+  if (s.linkState !== 'linked' && !registered) {
+    s.pairing = false;
+    log.warn(`Connection "${s.name}" dropped before pairing completed. Generate a new code from the dashboard.`);
+    return;
+  }
+
+  if (code === DisconnectReason.restartRequired) {
+    s.nextAttemptAt = Date.now();                 // expected right after a successful pairing
+  } else if (code === DisconnectReason.connectionReplaced) {
+    s.nextAttemptAt = Date.now() + REPLACED_COOLDOWN_MS;
+    log.warn(`Connection "${s.name}" was replaced by another session of the same account. Waiting before reconnecting.`);
+  } else {
+    s.reconnectCount += 1;
+    const delay = backoffMs(s.reconnectCount);
+    s.nextAttemptAt = Date.now() + delay;
+    log.warn(`Connection "${s.name}" closed; reconnecting in ${Math.round(delay / 1000)}s.`, { code });
+  }
+  wake();
+}
+
+// ── Pairing ───────────────────────────────────────────────────────────
+// Returns a socket that is ready to request a pairing code.
+//
+// This is the ONLY place credentials are wiped, and only for a connection that
+// is not linked (never paired, or explicitly unlinked). A linked connection is
+// refused, so asking for a code on a paired connection that is merely
+// disconnected can never destroy it.
+async function beginPairing(id) {
+  if (stopping) throw new PairingError(503, 'The service is shutting down.');
+
+  const row = await connectionsDb.getConnection(id);
+  if (!row) throw new PairingError(404, 'Connection not found.');
+  const s = ensureState(row);
+  if (!s.linkDirty) s.linkState = row.linkState;
+
+  if (s.status === 'connected') return s.sock;
+  if (s.linkState === 'linked') {
+    throw new PairingError(409,
+      'This connection is already linked and will reconnect on its own. To link a different number, unlink it first.');
+  }
+  if (s.beginning) throw new PairingError(409, 'A pairing request for this connection is already in progress.');
+
+  s.beginning = true;
+  try {
+    if (!s.held) {
+      const ok = await acquireLease(s);
+      if (!ok) {
+        throw new PairingError(409,
+          'Another instance of this service currently owns this connection (a deploy may be in progress). Retry in about a minute.');
       }
     }
-  } catch (err) {
-    console.error(chalk.red('Failed to load named sessions on boot:'), err.message);
+    s.pairing = true;
+
+    if (s.status === 'disconnected' && !s.connecting) {
+      if (s.authStore) await s.authStore.flush().catch(() => {});
+      await wipeForPairing(id);   // clears partial or dead credentials; connection is not linked
+      s.authStore = null;
+      s.nextAttemptAt = 0;
+      s.reconnectCount = 0;
+      await connectSocket(id);
+    } else {
+      for (let i = 0; i < 20; i++) {
+        if (s.status === 'connected' || s.sock) break;
+        await sleep(200);
+      }
+    }
+
+    if (s.status === 'connected') return s.sock;
+    if (!s.sock) return null;
+
+    // Requesting a code before WhatsApp's handshake has finished looks
+    // successful but the phone is never notified. Wait out the remainder of a
+    // fixed settle window; an already-settled socket is not delayed.
+    const remaining = setting.HANDSHAKE_SETTLE_MS - (Date.now() - s.socketCreatedAt);
+    if (remaining > 0) await sleep(remaining);
+    return s.sock;
+  } finally {
+    s.beginning = false;
   }
+}
+
+// ── Logout and removal ────────────────────────────────────────────────
+// Unlinks the device on WhatsApp's side and marks the connection unlinked.
+// Credentials are left untouched here; they are dead after a logout and the
+// pairing flow clears them when the connection is linked again.
+async function logoutConnection(id) {
+  const s = states.get(id);
+  if (s && s.sock) {
+    try { await withTimeout(s.sock.logout(), 8_000); }
+    catch (err) { log.warn(`WhatsApp logout for "${s.name}" did not complete cleanly.`, { message: err && err.message }); }
+  }
+  if (s) {
+    stopSocket(s);
+    s.pairing = false;
+    s.linkState = 'unlinked';
+    s.nextAttemptAt = Infinity;
+    s.reconnectCount = 0;
+    await releaseLease(s);
+  }
+  await connectionsDb.markUnlinked(id);
+}
+
+function dropLocal(id) {
+  store.purgeConnection(id);
+  webhook.drop(id);
+  rateLimiter.dropGate(id);
+  states.delete(id);
+}
+
+// Called before the connection row is deleted.
+async function removeConnection(id) {
+  const s = states.get(id);
+  if (s) {
+    s.deleted = true;
+    if (s.sock) {
+      try { await withTimeout(s.sock.logout(), 8_000); } catch { /* best effort */ }
+    }
+    stopSocket(s);
+    await releaseLease(s);
+  }
+  dropLocal(id);
+}
+
+// ── Supervisor ────────────────────────────────────────────────────────
+async function tickOnce() {
+  try {
+    if (!db.isReady()) { enforceLeaseDeadlines(); return; }
+
+    const rows = await connectionsDb.listConnections();
+    const byId = new Map(rows.map(r => [r.id, r]));
+
+    // 1. Connections deleted elsewhere: tear down local state.
+    for (const [id, s] of Array.from(states)) {
+      if (!byId.has(id)) {
+        s.deleted = true;
+        stopSocket(s);
+        s.held = false;
+        dropLocal(id);
+        log.warn(`Connection "${s.name}" no longer exists; its socket was stopped.`);
+      }
+    }
+
+    // 2. Pick up name and link state changes.
+    for (const s of states.values()) {
+      const r = byId.get(s.id);
+      s.name = r.name;
+      if (!s.linkDirty) s.linkState = r.linkState;
+    }
+
+    // 3. Renew every lease we hold in one statement.
+    const held = Array.from(states.values()).filter(s => s.held);
+    if (held.length) {
+      const startedAt = Date.now();
+      const still = await leases.renewMany(OWNER_ID, held.map(s => s.id));
+      for (const s of held) {
+        if (still.has(s.id)) s.leaseValidUntil = startedAt + LEASE_TTL_MS - LEASE_SAFETY_MS;
+        else loseLease(s, 'its lease was taken over by another instance');
+      }
+    }
+
+    // 4. Acquire leases for, and (re)connect, every connection that should run.
+    for (const r of rows) {
+      let s = states.get(r.id);
+      if (!s && r.linkState === 'linked') s = ensureState(r);
+      if (!s) continue;
+
+      if (!wantsRunning(s)) {
+        if (s.sock && !s.pairing) stopSocket(s);
+        if (s.held && !s.sock && !s.connecting) await releaseLease(s);
+        continue;
+      }
+
+      if (!s.held && !(await acquireLease(s))) continue; // another instance owns it
+
+      if (s.status === 'connected') {
+        if (s.linkDirty && s.user) {
+          try { await connectionsDb.markLinked(s.id, s.user.phone); s.linkDirty = false; } catch { /* retry next cycle */ }
+        }
+        continue;
+      }
+      if (s.connecting || s.status === 'connecting') continue;
+      if (Date.now() < s.nextAttemptAt) continue;
+
+      await connectSocket(s.id).catch(() => {}); // already logged inside
+    }
+
+    enforceLeaseDeadlines();
+  } catch (err) {
+    log.warn('Connection supervisor could not finish a cycle.', { code: err && err.code, message: err && err.message });
+    enforceLeaseDeadlines();
+  }
+}
+
+async function tick() {
+  if (stopping) return;
+  if (ticking) { tickAgain = true; return; }
+  ticking = true;
+  try {
+    do {
+      tickAgain = false;
+      await tickOnce();
+    } while (tickAgain && !stopping);
+  } finally {
+    ticking = false;
+  }
+}
+
+function startSupervisor() {
+  if (tickTimer || stopping) return;
+  tickTimer = setInterval(() => { tick().catch(() => {}); }, TICK_MS);
+  tick().catch(() => {});
+}
+
+// ── Graceful shutdown ─────────────────────────────────────────────────
+// Close sockets without logging out, let queued credential writes and webhook
+// events finish, then release every lease so the new instance can take over
+// immediately instead of waiting for expiry.
+async function stopAll() {
+  stopping = true;
+  if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+
+  const list = Array.from(states.values());
+  for (const s of list) { s.pairing = false; stopSocket(s); }
+
+  await Promise.all(list.map(s => (s.authStore ? s.authStore.flush().catch(() => {}) : null)));
+  await webhook.flush(8_000);
+
+  try {
+    if (db.isReady()) await leases.releaseAll(OWNER_ID);
+  } catch (err) {
+    log.warn('Could not release leases on shutdown; they will expire on their own.', { message: err && err.message });
+  }
+  for (const s of list) { s.held = false; }
 }
 
 module.exports = {
-  getSock, getConnectionStatus, connectToWhatsApp, ensureConnecting, hasCredentials,
-  getAllLiveStatuses, connectAllKnownSessions, // [PATCH]
+  OWNER_ID, PairingError,
+  getSock, getConnectionStatus, getRuntimeInfo, getAllLiveStatuses,
+  beginPairing, logoutConnection, removeConnection,
+  startSupervisor, stopAll,
 };

@@ -4,8 +4,8 @@ const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 const fs     = require('fs-extra');
 const path   = require('path');
 const crypto = require('crypto');
-const chalk  = require('chalk');
 const setting = require('../setting');
+const log     = require('./log');
 
 const MEDIA_DIR  = path.join(__dirname, '../data/media');
 const TYPE_INFO  = {
@@ -64,7 +64,7 @@ async function downloadMedia(message, maxMB = setting.MAX_MEDIA_MB) {
       base64: (dlType === 'image' && buffer.length < 2*1024*1024) ? buffer.toString('base64') : undefined,
     };
   } catch (err) {
-    console.error(chalk.red('Media download error:'), err.message);
+    log.warn('Media download failed', { message: err.message });
     return { error: 'Download failed: ' + err.message, mimetype: mediaMsg.mimetype || null };
   }
 }
@@ -80,10 +80,11 @@ async function cleanupOldMedia(maxAgeHours = setting.MEDIA_CLEANUP_HOURS) {
       const stats = await fs.stat(fp);
       if (now - stats.mtimeMs > maxAgeHours * 60 * 60 * 1000) { await fs.unlink(fp); cleaned++; }
     }
-    if (cleaned > 0) console.log(`🧹 Cleaned ${cleaned} old media file(s).`);
-  } catch (e) { console.warn('Media cleanup error:', e.message); }
+    if (cleaned > 0) log.info(`Cleaned ${cleaned} old media file(s).`);
+  } catch (e) { log.warn('Media cleanup error', { message: e.message }); }
 }
 
-setInterval(() => cleanupOldMedia(), 60 * 60 * 1000);
+const cleanupTimer = setInterval(() => cleanupOldMedia(), 60 * 60 * 1000);
+if (cleanupTimer.unref) cleanupTimer.unref();
 
 module.exports = { downloadMedia, cleanupOldMedia, MEDIA_DIR };

@@ -1,57 +1,137 @@
 'use strict';
 
-const axios   = require('axios');
-const chalk   = require('chalk');
-const setting = require('../setting');
-const { isDbEnabled }              = require('./db/pool');
-const { DEFAULT_SESSION, getNamedSession } = require('./db/sessions'); // [PATCH]
+// Webhook delivery, one ordered queue per connection.
+//
+// - Destination, signing secret and the list of forwarded event types all
+//   belong to the connection. Nothing is read from environment variables.
+// - Every request body is signed with HMAC SHA-256 using the connection's own
+//   signing secret. The signature covers "<timestamp>.<body>" and is sent in
+//   X-ADVIX-Signature next to X-ADVIX-Timestamp (unix seconds) so a receiver
+//   can reject old or replayed requests. No API key is ever sent.
+// - Every payload carries connectionId and connectionName.
+// - Delivery is retried, never blocks WhatsApp event handling, and flush()
+//   lets a graceful shutdown wait for what is already queued.
 
-// [PATCH] Resolves the right destination for a given session: env var for
-// "default" (unchanged from before), or this session's own webhook_url
-// from the wa_sessions registry for named sessions.
-async function resolveWebhookUrl(sessionName) {
-  if (sessionName === DEFAULT_SESSION || !isDbEnabled()) return setting.WEBHOOK_URL;
-  try {
-    const session = await getNamedSession(sessionName);
-    return session?.webhook_url || null;
-  } catch {
-    return null;
-  }
+const axios     = require('axios');
+const crypto    = require('crypto');
+const setting   = require('../setting');
+const log       = require('./log');
+const appCrypto = require('./crypto');
+const connectionsDb = require('./db/connections');
+
+const queues = new Map(); // connectionId -> { items: [], running: boolean, droppedAt: number }
+let stopping = false;
+
+function getQueue(connectionId) {
+  let q = queues.get(connectionId);
+  if (!q) { q = { items: [], running: false, inflight: false, droppedAt: 0 }; queues.set(connectionId, q); }
+  return q;
 }
 
-async function sendWebhook(event, data, sessionName = DEFAULT_SESSION) {
-  const url = await resolveWebhookUrl(sessionName);
-  if (!url) return;
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
-  // [PATCH] Optional denylist filter — silences specific noisy events (e.g.
-  // contact.updated, presence.update) while everything else still comes
-  // through by default. Applies per-session, same env var for all sessions.
-  if (setting.WEBHOOK_EXCLUDE_EVENTS) {
-    const excluded = setting.WEBHOOK_EXCLUDE_EVENTS.split(',').map(e => e.trim()).filter(Boolean);
-    if (excluded.includes(event)) return;
-  }
+// True when this connection has a destination and wants this event type.
+// Callers use it to skip expensive work (such as media downloads) early.
+function isEventEnabled(connectionId, event) {
+  const row = connectionsDb.peek(connectionId);
+  if (!row || !row.webhookUrl) return false;
+  return row.settings.events.includes(event);
+}
 
-  // [PATCH] `session` included on every payload for debugging clarity, even
-  // though routing to the right destination already happens by URL alone —
-  // useful if you ever point two sessions at the same n8n workflow.
-  const payload     = { event, session: sessionName, timestamp: Date.now(), data };
-  const maxAttempts = Math.max(1, setting.WEBHOOK_RETRIES);
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      await axios.post(url, payload, {
-        headers: { 'Content-Type': 'application/json', 'X-ADVIX-Event': event, 'X-API-Key': setting.API_KEY },
-        timeout: 15_000,
-      });
-      return;
-    } catch (err) {
-      if (attempt === maxAttempts) {
-        console.error(chalk.red(`❌ Webhook [${event}] (session: ${sessionName}) failed after ${maxAttempts} attempt(s):`), err.message);
-      } else {
-        await new Promise(r => setTimeout(r, attempt * 2_000));
-      }
+function enqueue(connectionId, event, data) {
+  if (stopping || !isEventEnabled(connectionId, event)) return;
+  const q = getQueue(connectionId);
+  if (q.items.length >= setting.WEBHOOK_QUEUE_MAX) {
+    q.items.shift();
+    if (Date.now() - q.droppedAt > 60_000) {
+      q.droppedAt = Date.now();
+      log.warn('Webhook queue is full; dropping the oldest events. The receiver is too slow or unreachable.', { connectionId });
     }
   }
+  q.items.push({ event, data, at: Date.now(), deliveryId: crypto.randomUUID() });
+  if (!q.running) drain(connectionId, q).catch(err => log.error('Webhook worker crashed', { message: err && err.message }));
 }
 
-module.exports = { sendWebhook };
+async function deliver(connectionId, item) {
+  const row = connectionsDb.peek(connectionId);
+  if (!row || !row.webhookUrl) return true; // webhook removed while queued: nothing to do
+
+  const body = JSON.stringify({
+    event: item.event,
+    connectionId: row.id,
+    connectionName: row.name,
+    timestamp: item.at,
+    data: item.data,
+  });
+
+  const max = Math.max(1, setting.WEBHOOK_RETRIES);
+  for (let attempt = 1; attempt <= max; attempt++) {
+    try {
+      const secret = await connectionsDb.getWebhookSecret(connectionId);
+      if (!secret) return true; // connection deleted
+      const ts = Math.floor(Date.now() / 1000);
+      await axios.post(row.webhookUrl, body, {
+        headers: {
+          'Content-Type': 'application/json',
+          'X-ADVIX-Event': item.event,
+          'X-ADVIX-Delivery': item.deliveryId,
+          'X-ADVIX-Timestamp': String(ts),
+          'X-ADVIX-Signature': `sha256=${appCrypto.signWebhook(secret, ts, body)}`,
+        },
+        timeout: setting.WEBHOOK_TIMEOUT_MS,
+        maxRedirects: 0,
+        validateStatus: s => s >= 200 && s < 300,
+        transformRequest: [d => d],
+      });
+      return true;
+    } catch (err) {
+      const status = err && err.response && err.response.status;
+      if (attempt === max || stopping) {
+        log.warn('Webhook delivery failed', {
+          connection: row.name, event: item.event, attempts: attempt,
+          status: status || undefined, code: (err && err.code) || undefined,
+          message: err && err.message,
+        });
+        return false;
+      }
+      await sleep(attempt * 2_000);
+    }
+  }
+  return false;
+}
+
+async function drain(connectionId, q) {
+  q.running = true;
+  try {
+    while (q.items.length) {
+      const item = q.items.shift();
+      q.inflight = true;
+      try { await deliver(connectionId, item); }
+      finally { q.inflight = false; }
+    }
+  } finally {
+    q.running = false;
+  }
+}
+
+function drop(connectionId) { queues.delete(connectionId); }
+
+// Wait for queued events to be delivered, up to timeoutMs. Stops accepting
+// new events first.
+function pendingCount() {
+  return Array.from(queues.values()).reduce((n, q) => n + q.items.length + (q.inflight ? 1 : 0), 0);
+}
+
+async function flush(timeoutMs) {
+  stopping = true;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (pendingCount() === 0) return { remaining: 0 };
+    await sleep(100);
+  }
+  const remaining = pendingCount();
+  if (remaining) log.warn('Shutdown reached the time limit with webhook events still queued.', { remaining });
+  return { remaining };
+}
+
+module.exports = { enqueue, isEventEnabled, flush, drop };
