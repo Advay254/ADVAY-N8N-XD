@@ -1,10 +1,7 @@
 node_modules/
 .env
-session/
-!session/.gitkeep
 data/media/
 !data/media/.gitkeep
-data/store.json
 dist/
 .DS_Store
 *.log

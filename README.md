@@ -2,11 +2,11 @@
 
 # ⚡ ADVIX-MD
 
-<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=22&duration=2800&pause=900&color=25D366&center=true&vCenter=true&width=750&lines=WhatsApp+%E2%86%94+n8n+HTTP+Gateway;Built+on+Baileys+%7C+Express+%7C+Node.js;Session-Persistent+%7C+Zero-Maintenance;Deploy+Once%2C+Automate+Forever" alt="WhatsApp to n8n HTTP Gateway" />
+<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=22&duration=2800&pause=900&color=25D366&center=true&vCenter=true&width=750&lines=WhatsApp+%E2%86%94+n8n+HTTP+Gateway;Built+on+Baileys+%7C+Express+%7C+Node.js;Multi-Account+%7C+Database-Backed;Deploy+Once%2C+Automate+Forever" alt="WhatsApp to n8n HTTP Gateway" />
 
 <br/>
 
-<img src="https://capsule-render.vercel.app/api?type=venom&height=150&text=One%20Number.%20One%20Gateway.%20Total%20Automation.&fontSize=26&color=0:0f2f1f,100:128C7E&fontColor=ffffff&stroke=25D366" width="100%" alt="" />
+<img src="https://capsule-render.vercel.app/api?type=venom&height=150&text=Many%20Numbers.%20One%20Gateway.%20Total%20Automation.&fontSize=26&color=0:0f2f1f,100:128C7E&fontColor=ffffff&stroke=25D366" width="100%" alt="" />
 
 <br/>
 
@@ -14,7 +14,7 @@
 [![Express](https://img.shields.io/badge/Express-REST%20API-000000?style=for-the-badge&logo=express&logoColor=white)](https://expressjs.com)
 [![WhatsApp](https://img.shields.io/badge/Baileys-WhatsApp%20Socket-25D366?style=for-the-badge&logo=whatsapp&logoColor=white)](https://github.com/WhiskeySockets/Baileys)
 [![n8n](https://img.shields.io/badge/n8n-Automation-EA4B71?style=for-the-badge&logo=n8n&logoColor=white)](https://n8n.io)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Optional%20Persistence-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Required-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![Render](https://img.shields.io/badge/Render-Deploy%20Ready-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://render.com)
 
 <br/>
@@ -33,7 +33,7 @@
 > No paid APIs, no third-party middleman services — just your own number,
 > your own server, and a REST + webhook interface n8n can drive entirely.
 
-One dedicated WhatsApp number. Every inbound event becomes a webhook call.
+Up to `MAX_CONNECTIONS` WhatsApp numbers (default 3), each a separate **connection** with its own API key, webhook URL, signing secret and settings, all managed from the dashboard. Every inbound event becomes a signed webhook call.
 Every outbound action is a plain HTTP request. That's the whole contract.
 
 ---
@@ -48,7 +48,7 @@ graph LR
     B -->|Baileys socket| A
 ```
 
-- **Inbound** — every WhatsApp event (`message.received`, `message.status`, `status.received`, calls, presence, group updates...) fires a `POST` to your `WEBHOOK_URL` as structured JSON.
+- **Inbound** — every WhatsApp event (`message.received`, `message.status`, `status.received`, calls, presence, group updates...) fires a signed `POST` to that connection's webhook URL as structured JSON.
 - **Outbound** — n8n calls the REST API to send messages, react, manage groups, post stories, and more.
 
 ---
@@ -57,9 +57,9 @@ graph LR
 
 <div align="center">
 
-| 💬 Full message types | 🔔 Real delivery tracking | 📖 Stories (Status) | 🔐 Session survives redeploys |
+| 💬 Full message types | 🔔 Real delivery tracking | 📖 Stories (Status) | 🔐 Link survives redeploys |
 |:---:|:---:|:---:|:---:|
-| Text, image, video, audio (incl. voice notes), documents, location, contacts, polls, reactions, view-once media | `sent` → `delivered` → `read` → `played`, pushed live via webhook — not just "accepted" | View, like, react, reply, and post your own | Optional Postgres-backed session — survives restarts, redeploys, and rebuilds |
+| Text, image, video, audio (incl. voice notes), documents, location, contacts, polls, reactions, view-once media | `sent` → `delivered` → `read` → `played`, pushed live via webhook — not just "accepted" | View, like, react, reply, and post your own | Credentials are encrypted and stored in Postgres, so a link survives restarts and redeploys |
 
 </div>
 
@@ -73,119 +73,180 @@ graph LR
 - **Contacts** — list, fetch, profile picture, About text, block/unblock
 - **Groups** — create, rename, describe, add/remove/promote/demote, invite links, settings, leave
 - **Status (Stories)** — post text/image/video, view, like, react, reply
-- **Session** — health check, live session info, logout, manual store flush
+- **Connection** — health check, live connection info, unlink
 
 </details>
 
 ---
 
-## 🚀 Quick start
+## Deploy on Render (step by step)
 
-### 1 — Deploy first, pair second
+1. **Create a Postgres database** (Supabase or Aiven free tier both work; see [Database setup](#database-setup)) and copy its connection string.
+2. **Push this repository to GitHub**, then in Render choose **New > Web Service** and select it.
+3. Set **Build command** `npm install`, **Start command** `node index.js`, and **Health check path** `/health`.
+4. Add the environment variables from the table below under **Environment**. At minimum: `DATABASE_URL`, `ENCRYPTION_KEY`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `BASE_URL`.
+5. Deploy. The service starts listening immediately and connects to the database in the background, so the deploy goes green even if the database is slow. If the database cannot be reached, `GET /health` still returns 200 and shows the exact state, and the dashboard shows a red banner with the reason.
+6. Open `<BASE_URL>/dashboard`, sign in, and [add your first connection](#add-and-link-your-first-connection).
 
-Deploy the service **without** a `SESSION_ID` set. With no session, the bot boots straight into pairing mode and serves its own pairing UI at `/pair`.
+No persistent disk is needed. Everything that must survive a redeploy lives in Postgres.
 
-### 2 — Configure
-
-```bash
-cp .env.example .env
-# Fill in WEBHOOK_URL, API_KEY, BASE_URL — leave SESSION_ID blank for now
-```
-
-### 3 — Run
-
-```bash
-npm install
-npm start
-```
-
-### 4 — Pair on your OWN deployed instance
-
-Open `<BASE_URL>/pair` (e.g. `https://your-service.onrender.com/pair`) — **not** any third-party pairing site — enter your `API_KEY` when prompted, then scan the QR or request a pairing code. This talks directly to the Baileys socket running inside *this* service, so the device link is registered against the exact instance that will keep the connection alive.
-
-Once connected, the `/pair` page shows a `SESSION_ID` (prefixed `advix~`). Copy it into your `SESSION_ID` env var and redeploy.
-
-> ⚠️ **Never generate your SESSION_ID on someone else's pairing site.**
-> A session string is a live, working copy of your WhatsApp Web login — anyone who has it can read your chats and send messages as you. Always pair through your own `/pair` endpoint above.
-
-### 5 — (Optional) Make the session survive redeploys
-
-By default, sessions live in `session/creds.json` — fine for always-on hosts with a persistent disk, but wiped on every redeploy on platforms with ephemeral storage (like Render's free tier). Set `DATABASE_URL` to any standard Postgres connection string and the bot will:
-
-- Create a `wa_auth_state` table on boot (idempotent — safe on every redeploy)
-- Store the live WhatsApp session there instead of on disk
-- Reconnect automatically after a restart/rebuild with zero re-pairing
-
-```bash
-DATABASE_URL=postgresql://user:password@host:port/dbname?sslmode=require
-```
-
-Works with any Postgres provider (Aiven, Supabase, Railway, self-hosted...). This bot does **not** store chat history or memory itself — that's owned entirely by n8n's own **Postgres Chat Memory** / **PGVector Store** nodes, which create their own tables automatically when connected to the same database.
+> **Redeploys.** Render runs the old and new instance side by side for a short while. Each connection has a lease in the database, and only the instance holding it runs that WhatsApp socket, so the two never fight over an account. On shutdown the old instance closes sockets without logging out and releases its leases, and the new one takes over within seconds.
 
 ---
 
-## ☁️ Render deployment
+## Database setup
 
-| Field | Value |
+The tables (`gw_` prefix) are created automatically on boot inside one transaction guarded by a Postgres advisory lock. There is no SQL to run by hand. Old `wa_` tables from earlier versions are ignored.
+
+**TLS** is controlled only by `DATABASE_SSL`. Any `sslmode=` in the connection string is removed, because it would silently override the setting.
+
+### Supabase
+
+Do **not** use the "Direct connection" host (`db.<ref>.supabase.co`): it only works over IPv6 and Render has no IPv6. Use the **pooler** instead:
+
+1. Supabase dashboard > **Connect** > **Session pooler** (port `5432`).
+2. Copy that string. The user looks like `postgres.<project-ref>`, and the host like `aws-0-<region>.pooler.supabase.com`.
+3. Use it as `DATABASE_URL`, with `DATABASE_SSL=require`.
+
+Use session mode (port 5432), not transaction mode (port 6543).
+
+### Aiven
+
+1. In the Aiven console open your PostgreSQL service and copy the **Service URI**. Use it as `DATABASE_URL`.
+2. Download the **CA certificate** from the same page.
+3. Set `DATABASE_SSL=verify` and paste the whole certificate into `DATABASE_CA_CERT`. Pasting it with its real line breaks works; so does one line with `\n` between lines, or the base64 of the file.
+
+If you prefer not to verify the certificate, leave `DATABASE_SSL=require` (the default) and skip the CA certificate.
+
+### If it will not connect
+
+The real error code and message are written to the Render logs on every failed attempt (the connection string never is), and the short reason is shown in the dashboard banner and in `GET /health`. Common ones:
+
+| You see | Meaning |
 |---|---|
-| **Build command** | `npm install` |
-| **Start command** | `node index.js` |
-| **Health check path** | `/health` |
-| **Persistent disk** | Not required if `DATABASE_URL` is set — otherwise mount one to survive restarts |
-
-Set all env variables from `.env.example` in the Render dashboard.
+| `ENETUNREACH` or `EADDRNOTAVAIL` | IPv6-only host. On Supabase use the pooler string. |
+| `ETIMEDOUT` | Host unreachable or blocked by an IP allow-list. |
+| `28P01` | Wrong user or password. |
+| `Tenant or user not found` | Supabase pooler user must be `postgres.<project-ref>`. |
+| `SELF_SIGNED_CERT_IN_CHAIN` (with `verify`) | Paste the provider CA into `DATABASE_CA_CERT`, or use `require`. |
+| `ENCRYPTION_KEY_MISMATCH` | `ENCRYPTION_KEY` differs from the one this database was first used with. |
 
 ---
 
-## 🔑 Environment variables
+## Environment variables
 
-| Variable | Required | Description |
+These are the only variables the app reads.
+
+| Variable | Required | What it does |
 |---|:---:|---|
-| `SESSION_ID` | ✅ | `advix~<base64>` from the pairing UI |
-| `WEBHOOK_URL` | ✅ | n8n webhook URL (all events POST here) |
-| `API_KEY` | ✅ | Secret key — send as `X-API-Key` header |
-| `BASE_URL` | ✅ | Public URL of this service (for media links) |
-| `DATABASE_URL` | — | Postgres connection string — makes the session survive restarts/redeploys |
-| `DATABASE_SSL_REJECT_UNAUTHORIZED` | — | Default `false` (correct for most managed Postgres providers' self-signed certs) |
-| `OWNER_NUMBER` | — | Your number, digits only with country code |
-| `PORT` | — | Default `3000` |
-| `MAX_MEDIA_MB` | — | Default `20` |
-| `AUTO_DOWNLOAD_MEDIA` | — | Default `true` |
-| `WEBHOOK_RETRIES` | — | Default `3` |
-| `MEDIA_CLEANUP_HOURS` | — | Default `24` |
+| `DATABASE_URL` | yes | Postgres connection string. |
+| `DATABASE_SSL` | no | `require` (default: encrypted, not verified), `verify` (verified, uses `DATABASE_CA_CERT` if set), or `off`. |
+| `DATABASE_CA_CERT` | no | Provider CA certificate (PEM) for `DATABASE_SSL=verify`. |
+| `ENCRYPTION_KEY` | yes | Encrypts credentials and webhook secrets, and signs the admin login cookie. Refuses to start if missing or weak. **Never change it after first use.** |
+| `ADMIN_USERNAME` | yes | Dashboard login. |
+| `ADMIN_PASSWORD` | yes | Dashboard login. Use a long one. |
+| `BASE_URL` | yes | Public URL of this service, used for media links. |
+| `MAX_CONNECTIONS` | no | Maximum number of WhatsApp connections. Default `3`. |
+| `PORT` | no | Default `3000` (Render sets it for you). |
+| `LOG_LEVEL` | no | `warn` (default), `error`, `info` or `debug`. Secrets are never logged. |
+
+### Generating secrets
+
+**`ENCRYPTION_KEY`** (64 hex characters):
+
+- In Render's **Shell** tab: `openssl rand -hex 32`
+- Or: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
+- From a phone browser (no shell needed): open any page, type `javascript:` in the address bar yourself (browsers strip it when pasted), then immediately after it type or paste:
+
+  `void prompt('Copy this',Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join(''))`
+
+  and press Go. Copy the 64 characters from the box. Alternatively use your password manager's generator set to 40 or more random characters.
+
+Store a copy of the key somewhere safe. If it is lost, existing links cannot be recovered and every connection must be linked again.
+
+**`ADMIN_PASSWORD`**: any long random string, for example `openssl rand -base64 24`.
 
 ---
 
-## 🔐 Authentication
+## Add and link your first connection
 
-Every protected endpoint requires:
+1. Open `<BASE_URL>/dashboard` and sign in.
+2. Go to the **Connections** tab, enter a **name** (for example `main`) and your n8n **webhook URL**, and press **Add connection**.
+3. A card shows the connection's **API key** and **webhook signing secret**. They are shown **once**. Copy both now. (You can issue new ones later with "New API key" and "New signing secret".)
+4. Press **Link** on the connection, enter the phone number with country code (digits only), and press **Generate pairing code**.
+5. On the phone: WhatsApp > Settings > Linked Devices > Link a Device > **Link with phone number instead**, and enter the code.
+6. The page switches to **Connected**. The link is stored encrypted in the database and survives redeploys.
+7. Use **Settings** on the connection to choose which events are forwarded (presence and contact updates are off by default) and whether inbound media is downloaded.
 
-```text
-X-API-Key: <your API_KEY>
+To call the API for that connection, send its key: `X-API-Key: <key>`. The key identifies the connection, so paths such as `/send/text` need no connection name.
+
+---
+
+## Authentication
+
+| Caller | How it identifies the connection |
+|---|---|
+| Your n8n workflows | `X-API-Key: <that connection's key>` header on `/send/...`, `/chats/...`, `/status/...`, and so on. Keys in the query string are not accepted. |
+| The dashboard | Admin login cookie, naming the connection in the path: `/sessions/<name>/send/text`, `/sessions/<name>/chats`, and so on. |
+
+A key can only ever act on its own connection; using it with another connection's name returns 403. Calling an unscoped path with only the dashboard login returns an error telling you to use `/sessions/<name>/...`.
+
+`GET /health` is public and always returns 200 once the server is up:
+
+```json
+{ "success": true, "status": "ok", "database": { "state": "ready", "reason": null, "latencyMs": 12, "slow": false } }
 ```
 
-`GET /health` is public (no key needed).
+`database.state` is `connecting`, `ready`, or `failing` (with a short `reason`).
 
 ---
 
-## 📡 Webhook payload
+## Webhook payload
 
-Every WhatsApp event sends:
+Every event is sent to the connection's own webhook URL:
 
 ```json
 {
   "event": "message.received",
+  "connectionId": "0b9c5a52-6f0e-4d52-9c33-0e6a3d7a1f10",
+  "connectionName": "main",
   "timestamp": 1718000000000,
   "data": { ... }
 }
 ```
+
+### Verifying the signature
+
+Each request carries these headers. No API key is ever sent.
+
+| Header | Value |
+|---|---|
+| `X-ADVIX-Signature` | `sha256=` followed by the hex HMAC SHA-256 |
+| `X-ADVIX-Timestamp` | Unix time in seconds when this attempt was sent |
+| `X-ADVIX-Event` | The event name |
+| `X-ADVIX-Delivery` | Unique id, the same across retries (use it to de-duplicate) |
+
+The HMAC key is the connection's **webhook signing secret**, and the signed text is `<timestamp>.<raw request body>`. Reject the request if the signature does not match, or if the timestamp is more than about 5 minutes old (replay protection). Node example:
+
+```js
+const crypto = require('crypto');
+function verify(rawBody, headers, secret) {
+  const ts = headers['x-advix-timestamp'];
+  if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;
+  const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex');
+  const a = Buffer.from(expected), b = Buffer.from(headers['x-advix-signature'] || '');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+```
+
+Failed deliveries are retried 3 times. Redirects are not followed, so use the final URL.
 
 ### Events
 
 | Event | Trigger |
 |---|---|
 | `message.received` | New inbound message (text, media, etc.) |
-| `message.status` | Delivery ack changed — `sent` → `delivered` → `read` → `played` |
+| `message.status` | Delivery ack changed: `sent`, `delivered`, `read`, `played` |
 | `message.reaction` | Reaction added or removed |
 | `message.deleted` | Message deleted |
 | `message.edited` | Message edited |
@@ -193,10 +254,10 @@ Every WhatsApp event sends:
 | `group.participants.update` | Member added / removed / promoted / demoted |
 | `group.updated` | Group name, description or settings changed |
 | `call.received` | Incoming voice or video call |
-| `contact.updated` | Contact name or pushname changed |
-| `presence.update` | Online / typing / offline presence |
+| `contact.updated` | Contact name or pushname changed (off by default) |
+| `presence.update` | Online / typing / offline presence (off by default) |
 
-### `message.received` payload
+### `message.received` data
 
 ```json
 {
@@ -216,17 +277,11 @@ Every WhatsApp event sends:
 }
 ```
 
-### `message.status` payload
+### `message.status` data
 
 ```json
-{
-  "chatId":    "254712345678@s.whatsapp.net",
-  "messageId": "ABCDEF123456",
-  "status":    "delivered"
-}
+{ "chatId": "254712345678@s.whatsapp.net", "messageId": "ABCDEF123456", "status": "delivered" }
 ```
-
-`status` is one of `sent` (single grey tick), `delivered` (double grey tick), `read` (double blue tick), or `played` (voice notes / view-once media opened).
 
 ---
 
@@ -304,14 +359,25 @@ Every WhatsApp event sends:
 
 > **Repost** — Not a native WhatsApp API. Download the status media via its `url` from the `status.received` webhook, then re-post with `/status/image` or `/status/video`.
 
-### Session & health
+### Connection info & health
 
 | Method | Endpoint | Auth | Notes |
 |---|---|:---:|---|
-| GET | `/health` | — | Uptime, connection status |
-| GET | `/session` | ✅ | Full session + memory info |
-| POST | `/session/logout` | ✅ | Logout + wipe session (file or Postgres) |
-| POST | `/session/save` | ✅ | Flush store to disk |
+| GET | `/health` | none | Always 200 once up; includes database state |
+| GET | `/session` | API key | Info for the connection the key belongs to |
+| POST | `/session/logout` | API key | Unlinks that connection from WhatsApp. Link it again from the dashboard. |
+
+### Managing connections (dashboard login only)
+
+| Method | Endpoint | Notes |
+|---|---|---|
+| GET | `/sessions` | List connections |
+| POST | `/sessions` | Create. Body `{ name, webhookUrl? }`. Returns the API key and signing secret once. |
+| PUT | `/sessions/:name` | Body `{ webhookUrl?, settings?: { events?, downloadMedia? } }` |
+| POST | `/sessions/:name/rotate-key` | New API key, shown once |
+| POST | `/sessions/:name/rotate-secret` | New webhook signing secret, shown once |
+| DELETE | `/sessions/:name` | Remove the connection |
+| POST | `/sessions/:name/pair/code` | Body `{ phone }`. Returns a pairing code. |
 
 ---
 
@@ -326,7 +392,7 @@ Webhook Trigger  ← ADVIX-MD posts here
   └─ IF  data.text  contains  "invoice"
        └─ HTTP Request
             POST  https://your-service.onrender.com/send/text
-            Header:  X-API-Key: <your key>
+            Header:  X-API-Key: <that connection's key>
             Body:    { "to": "{{ $json.data.chatId }}",
                        "text": "Hi! Your invoice is ready." }
 ```
@@ -424,9 +490,9 @@ Send an invalid format and the API returns a clear `400` error explaining the fi
 
 <div align="center">
 
-| ✅ Simple | ✅ Stateless-first | ✅ Session-durable | ✅ Zero-Cost Friendly |
+| ✅ Simple | ✅ Disk-free | ✅ Link-durable | ✅ Zero-Cost Friendly |
 |:---------:|:-------------------:|:-------------------:|:---------------------:|
-| One number, one gateway, no bloat | Runs great with no database at all | Optional Postgres for redeploy-proof sessions | Free-tier hosting friendly (Render, Aiven, Supabase) |
+| Many numbers, one gateway, no bloat | Nothing important lives on disk | Encrypted Postgres storage for redeploy-proof links | Free-tier hosting friendly (Render, Aiven, Supabase) |
 
 </div>
 
