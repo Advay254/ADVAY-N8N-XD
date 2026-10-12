@@ -104,7 +104,8 @@ function acquireSendSlot(connId, jid) {
 
 async function waSendGate(req, res, next) {
   try {
-    const jid = req.body?.to || req.body?.chatId || 'unknown';
+    const raw = req.body?.to || req.body?.chatId;
+    const jid = typeof raw === 'string' ? raw.slice(0, 100) : 'unknown';
     await acquireSendSlot(req.connId, jid);
     next();
   } catch (e) {

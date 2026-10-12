@@ -1,6 +1,7 @@
 'use strict';
 
-const { hasValidAdminSession } = require('./adminAuth');
+const setting = require('../setting');
+const { hasValidAdminSession, hasSessionCookie } = require('./adminAuth');
 const db            = require('./db/pool');
 const connectionsDb = require('./db/connections');
 const { getConnectionStatus } = require('./connection');
@@ -46,9 +47,12 @@ function requireAdmin(req, res, next) {
 }
 
 // Browser-navigation guard for the dashboard HTML page itself.
+// A cookie that is present but no longer valid means the session ended, so the
+// login page can say so.
 function requireAdminPage(req, res, next) {
   if (hasValidAdminSession(req)) return next();
-  return res.redirect('/login');
+  const reason = hasSessionCookie(req) ? '?reason=expired' : '';
+  return res.redirect(`${setting.ADMIN_BASE}/login${reason}`);
 }
 
 /**

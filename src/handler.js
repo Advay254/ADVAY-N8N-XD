@@ -42,7 +42,7 @@ function handleEvents(sock, connId) {
           continue;
         }
         if (!isEventEnabled(connId, 'message.received')) continue;
-        const payload = await buildMessagePayload(message, msgContent, jid, wantsMedia());
+        const payload = await buildMessagePayload(message, msgContent, jid, wantsMedia(), connId);
         enqueue(connId, 'message.received', payload);
       } catch { /* one bad message must not stop the rest of the batch */ }
     }
@@ -97,7 +97,7 @@ function handleEvents(sock, connId) {
   });
 }
 
-async function buildMessagePayload(message, msgContent, jid, downloadEnabled) {
+async function buildMessagePayload(message, msgContent, jid, downloadEnabled, connId) {
   const isGroup = jid.endsWith('@g.us');
   const sender  = jidNormalizedUser(message.key.participant || jid);
   const payload = {
@@ -108,7 +108,7 @@ async function buildMessagePayload(message, msgContent, jid, downloadEnabled) {
     quotedMessageId: extractQuotedId(msgContent), mentions: extractMentions(msgContent), media: null,
   };
   if (downloadEnabled && isMediaMessage(msgContent)) {
-    payload.media = await downloadMedia(message).catch(e => ({ error: e.message }));
+    payload.media = await downloadMedia(message, connectionsDb.maxMediaBytesFor(connId)).catch(() => ({ error: 'Download failed.' }));
   }
   return payload;
 }
@@ -122,7 +122,7 @@ async function handleStatus(message, msgContent, connId, downloadEnabled) {
     type: getMessageType(msgContent), text: extractText(msgContent), media: null,
   };
   if (downloadEnabled && isMediaMessage(msgContent)) {
-    payload.media = await downloadMedia(message).catch(e => ({ error: e.message }));
+    payload.media = await downloadMedia(message, connectionsDb.maxMediaBytesFor(connId)).catch(() => ({ error: 'Download failed.' }));
   }
   enqueue(connId, 'status.received', payload);
 }

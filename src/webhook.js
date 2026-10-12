@@ -8,16 +8,20 @@
 //   signing secret. The signature covers "<timestamp>.<body>" and is sent in
 //   X-ADVIX-Signature next to X-ADVIX-Timestamp (unix seconds) so a receiver
 //   can reject old or replayed requests. No API key is ever sent.
+// - The destination is checked against server-side request forgery again at
+//   the moment of delivery (private, loopback, link-local and metadata
+//   addresses are refused) and the connection goes to the address that was
+//   checked. Redirects are not followed.
 // - Every payload carries connectionId and connectionName.
 // - Delivery is retried, never blocks WhatsApp event handling, and flush()
 //   lets a graceful shutdown wait for what is already queued.
 
-const axios     = require('axios');
 const crypto    = require('crypto');
 const setting   = require('../setting');
 const log       = require('./log');
 const appCrypto = require('./crypto');
 const connectionsDb = require('./db/connections');
+const { safeRequest } = require('./safeFetch');
 
 const queues = new Map(); // connectionId -> { items: [], running: boolean, droppedAt: number }
 let stopping = false;
@@ -70,23 +74,31 @@ async function deliver(connectionId, item) {
       const secret = await connectionsDb.getWebhookSecret(connectionId);
       if (!secret) return true; // connection deleted
       const ts = Math.floor(Date.now() / 1000);
-      await axios.post(row.webhookUrl, body, {
+      const res = await safeRequest({
+        url: row.webhookUrl,
+        method: 'POST',
+        body,
         headers: {
           'Content-Type': 'application/json',
+          'User-Agent': 'webhook-delivery/1',
           'X-ADVIX-Event': item.event,
           'X-ADVIX-Delivery': item.deliveryId,
           'X-ADVIX-Timestamp': String(ts),
           'X-ADVIX-Signature': `sha256=${appCrypto.signWebhook(secret, ts, body)}`,
         },
-        timeout: setting.WEBHOOK_TIMEOUT_MS,
+        timeoutMs: setting.WEBHOOK_TIMEOUT_MS,
+        maxBytes: 64 * 1024,
         maxRedirects: 0,
-        validateStatus: s => s >= 200 && s < 300,
-        transformRequest: [d => d],
       });
+      if (res.status < 200 || res.status >= 300) {
+        const err = new Error(`Receiver answered with status ${res.status}.`);
+        err.status = res.status;
+        throw err;
+      }
       return true;
     } catch (err) {
-      const status = err && err.response && err.response.status;
-      if (attempt === max || stopping) {
+      const status = err && err.status;
+      if ((err && err.name === 'UrlSafetyError') || attempt === max || stopping) {
         log.warn('Webhook delivery failed', {
           connection: row.name, event: item.event, attempts: attempt,
           status: status || undefined, code: (err && err.code) || undefined,

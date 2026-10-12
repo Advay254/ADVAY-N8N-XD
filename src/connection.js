@@ -55,7 +55,8 @@ let ticking   = false;
 let tickAgain = false;
 
 class PairingError extends Error {
-  constructor(statusCode, message) { super(message); this.statusCode = statusCode; }
+  // The message is written for the caller and is safe to return.
+  constructor(statusCode, message) { super(message); this.statusCode = statusCode; this.expose = true; }
 }
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
