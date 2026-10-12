@@ -18,6 +18,9 @@ const db      = require('../db/pool');
 const { requireAdmin, requireDb } = require('../middleware');
 const connectionsDb = require('../db/connections');
 const { getAllLiveStatuses, removeConnection } = require('../connection');
+const { checkUrl } = require('../safeFetch');
+const { route }    = require('../http');
+const V = require('../validate');
 
 const guard = [requireAdmin, requireDb];
 
@@ -27,94 +30,102 @@ function view(row, live) {
 }
 
 async function findByName(req, res) {
-  const name = connectionsDb.normalizeName(req.params.name);
+  const name = connectionsDb.normalizeName(V.line(req.params.name, 'name', { max: 64 }));
   const rows = await connectionsDb.listConnections();
   const row = rows.find(r => r.name === name);
   if (!row) res.status(404).json({ success: false, error: `No connection named "${name}".` });
   return row || null;
 }
 
-function fail(res, e) {
-  if (e && e.statusCode && e.statusCode < 500) return res.status(e.statusCode).json({ success: false, error: e.message });
-  return res.status(500).json({ success: false, error: 'Request failed. Check the server logs.' });
+// Webhook URLs are checked when saved, and again on every delivery. Empty
+// clears the webhook.
+async function webhookUrlFrom(value) {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  const raw = V.text(value, 'webhookUrl', { max: 2048, multiline: false });
+  return checkUrl(raw);
 }
 
-router.get('/', guard, async (req, res) => {
-  try {
-    const rows = await connectionsDb.listConnections();
-    const live = getAllLiveStatuses();
-    res.json({
-      success: true,
-      maxConnections: setting.MAX_CONNECTIONS,
-      eventTypes: connectionsDb.EVENT_TYPES,
-      noisyEvents: connectionsDb.NOISY_EVENTS,
-      database: db.publicState(),
-      connections: rows.map(r => view(r, live)),
-    });
-  } catch (e) { fail(res, e); }
-});
+// Strict: unknown event names and out-of-range numbers are rejected rather
+// than silently adjusted.
+function settingsFrom(value) {
+  if (value === undefined) return undefined;
+  if (!V.isPlainObject(value)) throw new V.ValidationError('`settings` must be an object.');
+  const out = {};
+  if (value.events !== undefined) {
+    out.events = V.array(value.events, 'settings.events', { min: 0, max: connectionsDb.EVENT_TYPES.length,
+      item: (v, n) => V.oneOf(v, n, connectionsDb.EVENT_TYPES) });
+  }
+  if (value.downloadMedia !== undefined) out.downloadMedia = V.bool(value.downloadMedia, 'settings.downloadMedia');
+  if (value.maxMediaMb !== undefined) {
+    out.maxMediaMb = V.int(value.maxMediaMb, 'settings.maxMediaMb', { min: 1, max: setting.HARD_MAX_MEDIA_MB });
+  }
+  return out;
+}
 
-router.post('/', guard, async (req, res) => {
-  try {
-    const name = connectionsDb.normalizeName(req.body.name);
-    if (!connectionsDb.isValidName(name)) {
-      return res.status(400).json({ success: false, error: 'Name must be 2 to 32 characters: lowercase letters, numbers, hyphens and underscores, starting with a letter or number.' });
-    }
-    const url = connectionsDb.validateWebhookUrl(req.body.webhookUrl);
-    if (!url.ok) return res.status(400).json({ success: false, error: url.error });
+router.get('/', guard, route('GET /sessions', async (req, res) => {
+  const rows = await connectionsDb.listConnections();
+  const live = getAllLiveStatuses();
+  res.json({
+    success: true,
+    maxConnections: setting.MAX_CONNECTIONS,
+    eventTypes: connectionsDb.EVENT_TYPES,
+    noisyEvents: connectionsDb.NOISY_EVENTS,
+    limits: { maxMediaMbCeiling: setting.HARD_MAX_MEDIA_MB, maxMediaMbDefault: setting.DEFAULT_MAX_MEDIA_MB },
+    database: db.publicState(),
+    connections: rows.map(r => view(r, live)),
+  });
+}));
 
-    const created = await connectionsDb.createConnection({ name, webhookUrl: url.value, settings: req.body.settings });
-    res.json({
-      success: true,
-      connection: view(created.connection, {}),
-      apiKey: created.apiKey,
-      webhookSecret: created.signingSecret,
-      note: 'The API key and webhook signing secret are shown only once. Store them now.',
-    });
-  } catch (e) { fail(res, e); }
-});
+router.post('/', guard, route('POST /sessions', async (req, res) => {
+  const b = V.bodyOf(req);
+  const name = connectionsDb.normalizeName(V.line(b.name, 'name', { max: 64 }));
+  if (!connectionsDb.isValidName(name)) {
+    throw new V.ValidationError('Name must be 2 to 32 characters: lowercase letters, numbers, hyphens and underscores, starting with a letter or number.');
+  }
+  const webhookUrl = await webhookUrlFrom(b.webhookUrl);
+  const settings = settingsFrom(b.settings);
 
-router.put('/:name', guard, async (req, res) => {
-  try {
-    const row = await findByName(req, res);
-    if (!row) return;
-    let webhookUrl;
-    if (req.body.webhookUrl !== undefined) {
-      const url = connectionsDb.validateWebhookUrl(req.body.webhookUrl);
-      if (!url.ok) return res.status(400).json({ success: false, error: url.error });
-      webhookUrl = url.value;
-    }
-    const updated = await connectionsDb.updateConnection(row.id, { webhookUrl, settings: req.body.settings });
-    res.json({ success: true, connection: view(updated, getAllLiveStatuses()) });
-  } catch (e) { fail(res, e); }
-});
+  const created = await connectionsDb.createConnection({ name, webhookUrl, settings });
+  res.json({
+    success: true,
+    connection: view(created.connection, {}),
+    apiKey: created.apiKey,
+    webhookSecret: created.signingSecret,
+    note: 'The API key and webhook signing secret are shown only once. Store them now.',
+  });
+}));
 
-router.post('/:name/rotate-key', guard, async (req, res) => {
-  try {
-    const row = await findByName(req, res);
-    if (!row) return;
-    const apiKey = await connectionsDb.rotateApiKey(row.id);
-    res.json({ success: true, apiKey, note: 'Shown only once. The previous key no longer works.' });
-  } catch (e) { fail(res, e); }
-});
+router.put('/:name', guard, route('PUT /sessions/:name', async (req, res) => {
+  const row = await findByName(req, res);
+  if (!row) return;
+  const b = V.bodyOf(req);
+  const webhookUrl = await webhookUrlFrom(b.webhookUrl);
+  const settings = settingsFrom(b.settings);
+  const updated = await connectionsDb.updateConnection(row.id, { webhookUrl, settings });
+  res.json({ success: true, connection: view(updated, getAllLiveStatuses()) });
+}));
 
-router.post('/:name/rotate-secret', guard, async (req, res) => {
-  try {
-    const row = await findByName(req, res);
-    if (!row) return;
-    const webhookSecret = await connectionsDb.rotateWebhookSecret(row.id);
-    res.json({ success: true, webhookSecret, note: 'Shown only once. Update your receiver now; deliveries are signed with the new secret immediately.' });
-  } catch (e) { fail(res, e); }
-});
+router.post('/:name/rotate-key', guard, route('POST /sessions/:name/rotate-key', async (req, res) => {
+  const row = await findByName(req, res);
+  if (!row) return;
+  const apiKey = await connectionsDb.rotateApiKey(row.id);
+  res.json({ success: true, apiKey, note: 'Shown only once. The previous key no longer works.' });
+}));
 
-router.delete('/:name', guard, async (req, res) => {
-  try {
-    const row = await findByName(req, res);
-    if (!row) return;
-    await removeConnection(row.id);
-    await connectionsDb.deleteConnection(row.id);
-    res.json({ success: true });
-  } catch (e) { fail(res, e); }
-});
+router.post('/:name/rotate-secret', guard, route('POST /sessions/:name/rotate-secret', async (req, res) => {
+  const row = await findByName(req, res);
+  if (!row) return;
+  const webhookSecret = await connectionsDb.rotateWebhookSecret(row.id);
+  res.json({ success: true, webhookSecret, note: 'Shown only once. Update your receiver now; deliveries are signed with the new secret immediately.' });
+}));
+
+router.delete('/:name', guard, route('DELETE /sessions/:name', async (req, res) => {
+  const row = await findByName(req, res);
+  if (!row) return;
+  await removeConnection(row.id);
+  await connectionsDb.deleteConnection(row.id);
+  res.json({ success: true });
+}));
 
 module.exports = router;

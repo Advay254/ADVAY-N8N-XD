@@ -1,59 +1,44 @@
 'use strict';
 
-const router  = require('express').Router();
-const crypto  = require('crypto');
-const setting = require('../../setting');
+// Mounted under the admin base path (ADMIN_PATH, or the site root).
+const router = require('express').Router();
 const {
-  setAdminCookie, clearAdminCookie, hasValidAdminSession,
-  loginRateLimit, recordLoginFailure, recordLoginSuccess, MAX_ATTEMPTS,
+  attemptLogin, setAdminCookie, clearAdminCookie, revokeSession, getSession,
 } = require('../adminAuth');
+const { bodyOf } = require('../validate');
 
-function timingSafeStrEqual(a, b) {
-  const bufA = Buffer.from(String(a));
-  const bufB = Buffer.from(String(b));
-  if (bufA.length !== bufB.length) {
-    // still run a comparison of equal length to avoid a length-based timing leak
-    crypto.timingSafeEqual(bufA, bufA);
-    return false;
-  }
-  return crypto.timingSafeEqual(bufA, bufB);
-}
-
-// ── POST /auth/login ─────────────────────────────────────────────────
-router.post('/login', loginRateLimit, (req, res) => {
-  if (!setting.ADMIN_USERNAME || !setting.ADMIN_PASSWORD) {
-    return res.status(503).json({ success: false, error: 'Admin login is not configured. Set ADMIN_USERNAME and ADMIN_PASSWORD.' });
+// POST /auth/login
+router.post('/login', async (req, res) => {
+  const body = bodyOf(req);
+  const { username, password } = body;
+  if (typeof username !== 'string' || typeof password !== 'string' || !username || !password
+      || username.length > 256 || password.length > 1024) {
+    return res.status(400).json({ success: false, error: 'Enter your username and password.' });
   }
 
-  const { username = '', password = '' } = req.body || {};
-  const userOk = timingSafeStrEqual(username, setting.ADMIN_USERNAME);
-  const passOk = timingSafeStrEqual(password, setting.ADMIN_PASSWORD);
-
-  if (!userOk || !passOk) {
-    const rec = recordLoginFailure(req);
-    const remaining = Math.max(0, MAX_ATTEMPTS - rec.count);
-    return res.status(401).json({
-      success: false,
-      error: remaining > 0
-        ? `Invalid username or password. ${remaining} attempt(s) left before a temporary lockout.`
-        : 'Invalid username or password. Too many attempts — temporarily locked out.',
-    });
+  const result = await attemptLogin(req.ip || 'unknown', username, password);
+  if (!result.ok) {
+    if (result.retryAfterSec) res.setHeader('Retry-After', String(result.retryAfterSec));
+    return res.status(result.status).json({ success: false, error: result.error });
   }
 
-  recordLoginSuccess(req);
-  setAdminCookie(res);
-  res.json({ success: true });
+  const expiresAt = setAdminCookie(res);
+  res.set('Cache-Control', 'no-store');
+  res.json({ success: true, expiresAt });
 });
 
-// ── POST /auth/logout ────────────────────────────────────────────────
+// POST /auth/logout: clears the cookie and invalidates this token server-side.
 router.post('/logout', (req, res) => {
+  revokeSession(req);
   clearAdminCookie(res);
   res.json({ success: true });
 });
 
-// ── GET /auth/status ─────────────────────────────────────────────────
+// GET /auth/status
 router.get('/status', (req, res) => {
-  res.json({ success: true, authenticated: hasValidAdminSession(req) });
+  const s = getSession(req);
+  res.set('Cache-Control', 'no-store');
+  res.json({ success: true, authenticated: !!s, expiresAt: s ? s.exp : null });
 });
 
 module.exports = router;

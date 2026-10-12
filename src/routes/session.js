@@ -8,6 +8,7 @@ const { formatUptime } = require('../utils');
 const db      = require('../db/pool');
 const connectionsDb = require('../db/connections');
 const setting = require('../../setting');
+const { fail } = require('../http');
 
 const START_TIME = Date.now();
 
@@ -21,10 +22,8 @@ healthRouter.get('/health', (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.status(200).json({
     success: true,
-    service: setting.SERVICE_NAME,
     status: 'ok',
     uptime: uptimeSec,
-    uptimeHuman: formatUptime(uptimeSec),
     database: db.publicState(),
     timestamp: new Date().toISOString(),
   });
@@ -63,7 +62,7 @@ sessionRouter.get('/', async (req, res) => {
         },
       },
     });
-  } catch (e) { res.status(500).json({ success: false, error: 'Could not load connection info.' }); }
+  } catch (e) { fail(res, e, 'GET /session'); }
 });
 
 // Unlinks the device from WhatsApp. Credentials are not deleted here; the
@@ -73,7 +72,7 @@ sessionRouter.post('/logout', async (req, res) => {
     const { logoutConnection } = require('../connection');
     await logoutConnection(req.connId);
     res.json({ success: true, message: 'Logged out. The connection is unlinked; link it again from the dashboard.' });
-  } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+  } catch (e) { fail(res, e, 'POST /session/logout'); }
 });
 
 module.exports = { healthRouter, sessionRouter };

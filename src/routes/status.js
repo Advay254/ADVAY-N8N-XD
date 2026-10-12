@@ -3,14 +3,14 @@
 // mergeParams:true. Mounted at /status (API key) and
 // /sessions/:name/status (any named session).
 const router  = require('express').Router({ mergeParams: true });
-const multer  = require('multer');
 const log     = require('../log');
-const setting = require('../../setting');
-const { getSock }                         = require('../connection');
-const { checkConnection } = require('../middleware');
-const { normalizeJid }    = require('../utils');
+const { getSock }          = require('../connection');
+const { checkConnection }  = require('../middleware');
+const { uploadSingleFile, fetchUrlMedia } = require('../media');
+const { maxMediaBytes }    = require('../db/connections');
+const { route }            = require('../http');
+const V                    = require('../validate');
 
-const upload     = multer({ storage: multer.memoryStorage(), limits: { fileSize: setting.MAX_MEDIA_MB * 1024 * 1024, files: 1 } });
 const STATUS_JID = 'status@broadcast';
 
 // [PATCH] ── Read-receipts privacy check ──────────────────────────────
@@ -56,146 +56,101 @@ const READ_RECEIPTS_WARNING =
   'affects normal chat read receipts, it isn\'t status-specific), or call ' +
   'POST .../status/privacy/read-receipts to enable it from here.';
 
-// GET /status/privacy — check whether read receipts are actually on.
-router.get('/privacy', checkConnection, async (req, res) => {
-  try {
-    const readReceipts = await checkReadReceipts(req.connId, true);
-    const enabled = readReceipts === 'all';
-    res.json({
-      success: true,
-      readReceipts,
-      enabled,
-      warning: enabled ? null : READ_RECEIPTS_WARNING,
-    });
-  } catch (e) {
-    log.warn('/status/privacy failed', { message: e.message });
-    res.status(500).json({ success: false, error: e.message });
-  }
-});
+// GET /status/privacy: check whether read receipts are actually on.
+router.get('/privacy', checkConnection, route('GET /status/privacy', async (req, res) => {
+  const readReceipts = await checkReadReceipts(req.connId, true);
+  const enabled = readReceipts === 'all';
+  res.json({ success: true, readReceipts, enabled, warning: enabled ? null : READ_RECEIPTS_WARNING });
+}));
 
-// POST /status/privacy/read-receipts — turn read receipts on (or off).
-// Note this is one account-wide WhatsApp setting — enabling it for
-// statuses also enables it for ordinary chats. There is no way to split
-// the two; that's a WhatsApp platform limitation, not something this API
-// can work around.
-router.post('/privacy/read-receipts', checkConnection, async (req, res) => {
-  try {
-    const { enabled = true } = req.body;
-    await getSock(req.connId).updateReadReceiptsPrivacy(enabled ? 'all' : 'none');
-    const readReceipts = await checkReadReceipts(req.connId, true);
-    log.info(`Read receipts privacy set to "${readReceipts}".`);
-    res.json({ success: true, readReceipts });
-  } catch (e) {
-    log.warn('/status/privacy/read-receipts failed', { message: e.message });
-    res.status(500).json({ success: false, error: e.message });
-  }
-});
+// POST /status/privacy/read-receipts: turn read receipts on (or off).
+// This is one account-wide WhatsApp setting, so enabling it for statuses also
+// enables it for ordinary chats. WhatsApp offers no way to split the two.
+router.post('/privacy/read-receipts', checkConnection, route('POST /status/privacy/read-receipts', async (req, res) => {
+  const enabled = V.bool(V.bodyOf(req).enabled, 'enabled', true);
+  await getSock(req.connId).updateReadReceiptsPrivacy(enabled ? 'all' : 'none');
+  const readReceipts = await checkReadReceipts(req.connId, true);
+  log.info(`Read receipts privacy set to "${readReceipts}".`);
+  res.json({ success: true, readReceipts });
+}));
 
-router.post('/text', checkConnection, async (req, res) => {
-  try {
-    const { text, backgroundColor = '#075E54', font = 0 } = req.body;
-    if (!text) return res.status(400).json({ success: false, error: '`text` is required.' });
-    const result = await getSock(req.connId).sendMessage(STATUS_JID, { text, backgroundColor, font: parseInt(font,10)||0 });
-    log.info('Status text posted', { id: result.key.id });
-    res.json({ success: true, messageId: result.key.id });
-  } catch (e) {
-    log.warn('POST /status/text failed', { message: e.message });
-    res.status(500).json({ success: false, error: e.message });
-  }
-});
+router.post('/text', checkConnection, route('POST /status/text', async (req, res) => {
+  const b = V.bodyOf(req);
+  const text = V.text(b.text, 'text', { max: 700 });
+  const backgroundColor = V.hexColor(b.backgroundColor, 'backgroundColor', '#075E54');
+  const font = V.int(b.font, 'font', { min: 0, max: 10, def: 0 });
+  const result = await getSock(req.connId).sendMessage(STATUS_JID, { text, backgroundColor, font });
+  log.info('Status text posted', { id: result.key.id });
+  res.json({ success: true, messageId: result.key.id });
+}));
 
-router.post('/image', checkConnection, upload.single('file'), async (req, res) => {
-  try {
-    const { url, caption = '' } = req.body;
-    if (!req.file && !url) return res.status(400).json({ success: false, error: 'Provide `file` or `url`.' });
-    const content = req.file ? { image: req.file.buffer, caption } : { image: { url }, caption };
-    const result  = await getSock(req.connId).sendMessage(STATUS_JID, content);
-    log.info('Status image posted', { id: result.key.id });
-    res.json({ success: true, messageId: result.key.id });
-  } catch (e) {
-    log.warn('POST /status/image failed', { message: e.message });
-    res.status(500).json({ success: false, error: e.message });
-  }
-});
+async function statusMedia(req, b) {
+  if (req.file) return req.file.buffer;
+  if (b.url === undefined || b.url === '') throw new V.ValidationError('Provide `file` or `url`.');
+  const url = V.text(b.url, 'url', { max: 2048, multiline: false });
+  return (await fetchUrlMedia(url, maxMediaBytes(req.connection))).buffer;
+}
 
-router.post('/video', checkConnection, upload.single('file'), async (req, res) => {
-  try {
-    const { url, caption = '' } = req.body;
-    if (!req.file && !url) return res.status(400).json({ success: false, error: 'Provide `file` or `url`.' });
-    const content = req.file ? { video: req.file.buffer, caption } : { video: { url }, caption };
-    const result  = await getSock(req.connId).sendMessage(STATUS_JID, content);
-    log.info('Status video posted', { id: result.key.id });
-    res.json({ success: true, messageId: result.key.id });
-  } catch (e) {
-    log.warn('POST /status/video failed', { message: e.message });
-    res.status(500).json({ success: false, error: e.message });
-  }
-});
+router.post('/image', checkConnection, uploadSingleFile, route('POST /status/image', async (req, res) => {
+  const b = V.bodyOf(req);
+  const caption = V.text(b.caption, 'caption', { max: 700, required: false }) || '';
+  const buffer = await statusMedia(req, b);
+  const result = await getSock(req.connId).sendMessage(STATUS_JID, { image: buffer, caption });
+  log.info('Status image posted', { id: result.key.id });
+  res.json({ success: true, messageId: result.key.id });
+}));
 
-router.post('/react', checkConnection, async (req, res) => {
-  try {
-    const { statusOwnerJid, messageId, emoji } = req.body;
-    if (!statusOwnerJid || !messageId || !emoji)
-      return res.status(400).json({ success: false, error: '`statusOwnerJid`, `messageId`, and `emoji` are required.' });
-    await getSock(req.connId).sendMessage(STATUS_JID, { react: { text: emoji, key: { remoteJid: STATUS_JID, id: messageId, participant: normalizeJid(statusOwnerJid) } } });
-    const readReceipts = await checkReadReceipts(req.connId);
-    const warning = readReceipts !== 'all' ? READ_RECEIPTS_WARNING : undefined;
-    if (warning) log.warn('/status/react succeeded but read receipts are off — the reaction likely will not be visible.');
-    else log.info(`Reacted ${emoji} to status ${messageId} from ${statusOwnerJid}.`);
-    res.json({ success: true, ...(warning && { warning }) });
-  } catch (e) {
-    log.warn('POST /status/react failed', { message: e.message });
-    res.status(500).json({ success: false, error: e.message });
-  }
-});
+router.post('/video', checkConnection, uploadSingleFile, route('POST /status/video', async (req, res) => {
+  const b = V.bodyOf(req);
+  const caption = V.text(b.caption, 'caption', { max: 700, required: false }) || '';
+  const buffer = await statusMedia(req, b);
+  const result = await getSock(req.connId).sendMessage(STATUS_JID, { video: buffer, caption });
+  log.info('Status video posted', { id: result.key.id });
+  res.json({ success: true, messageId: result.key.id });
+}));
 
-router.post('/view', checkConnection, async (req, res) => {
-  try {
-    const { messageId, participant } = req.body;
-    if (!messageId || !participant)
-      return res.status(400).json({ success: false, error: '`messageId` and `participant` are required.' });
-    await getSock(req.connId).readMessages([{ remoteJid: STATUS_JID, id: messageId, fromMe: false, participant: normalizeJid(participant) }]);
-    const readReceipts = await checkReadReceipts(req.connId);
-    const warning = readReceipts !== 'all' ? READ_RECEIPTS_WARNING : undefined;
-    if (warning) log.warn('/status/view succeeded but read receipts are off — the view will not be visible to them.');
-    else log.info(`Viewed status ${messageId} from ${participant}.`);
-    res.json({ success: true, ...(warning && { warning }) });
-  } catch (e) {
-    log.warn('POST /status/view failed', { message: e.message });
-    res.status(500).json({ success: false, error: e.message });
-  }
-});
+router.post('/react', checkConnection, route('POST /status/react', async (req, res) => {
+  const b = V.bodyOf(req);
+  const owner = V.jid(b.statusOwnerJid, 'statusOwnerJid');
+  const messageId = V.messageId(b.messageId);
+  const emoji = V.emoji(b.emoji, 'emoji');
+  await getSock(req.connId).sendMessage(STATUS_JID, { react: { text: emoji, key: { remoteJid: STATUS_JID, id: messageId, participant: owner } } });
+  const readReceipts = await checkReadReceipts(req.connId);
+  const warning = readReceipts !== 'all' ? READ_RECEIPTS_WARNING : undefined;
+  if (warning) log.warn('/status/react succeeded but read receipts are off; the reaction likely will not be visible.');
+  res.json({ success: true, ...(warning && { warning }) });
+}));
 
-router.post('/like', checkConnection, async (req, res) => {
-  try {
-    const { statusOwnerJid, messageId } = req.body;
-    if (!statusOwnerJid || !messageId)
-      return res.status(400).json({ success: false, error: '`statusOwnerJid` and `messageId` are required.' });
-    await getSock(req.connId).sendMessage(STATUS_JID, { react: { text: '❤️', key: { remoteJid: STATUS_JID, id: messageId, participant: normalizeJid(statusOwnerJid) } } });
-    const readReceipts = await checkReadReceipts(req.connId);
-    const warning = readReceipts !== 'all' ? READ_RECEIPTS_WARNING : undefined;
-    if (warning) log.warn('/status/like succeeded but read receipts are off — the like likely will not be visible.');
-    else log.info(`Liked status ${messageId} from ${statusOwnerJid}.`);
-    res.json({ success: true, ...(warning && { warning }) });
-  } catch (e) {
-    log.warn('POST /status/like failed', { message: e.message });
-    res.status(500).json({ success: false, error: e.message });
-  }
-});
+router.post('/view', checkConnection, route('POST /status/view', async (req, res) => {
+  const b = V.bodyOf(req);
+  const messageId = V.messageId(b.messageId);
+  const participant = V.jid(b.participant, 'participant');
+  await getSock(req.connId).readMessages([{ remoteJid: STATUS_JID, id: messageId, fromMe: false, participant }]);
+  const readReceipts = await checkReadReceipts(req.connId);
+  const warning = readReceipts !== 'all' ? READ_RECEIPTS_WARNING : undefined;
+  if (warning) log.warn('/status/view succeeded but read receipts are off; the view will not be visible to them.');
+  res.json({ success: true, ...(warning && { warning }) });
+}));
 
-router.post('/reply', checkConnection, async (req, res) => {
-  try {
-    const { statusOwnerJid, messageId, text } = req.body;
-    if (!statusOwnerJid || !messageId || !text)
-      return res.status(400).json({ success: false, error: '`statusOwnerJid`, `messageId`, and `text` are required.' });
-    const ownerJid = normalizeJid(statusOwnerJid);
-    const result   = await getSock(req.connId).sendMessage(ownerJid, { text, contextInfo: { stanzaId: messageId, participant: ownerJid, remoteJid: STATUS_JID, quotedMessage: { conversation: '' } } });
-    log.info('Status reply sent', { id: result.key.id });
-    res.json({ success: true, messageId: result.key.id });
-  } catch (e) {
-    log.warn('POST /status/reply failed', { message: e.message });
-    res.status(500).json({ success: false, error: e.message });
-  }
-});
+router.post('/like', checkConnection, route('POST /status/like', async (req, res) => {
+  const b = V.bodyOf(req);
+  const owner = V.jid(b.statusOwnerJid, 'statusOwnerJid');
+  const messageId = V.messageId(b.messageId);
+  await getSock(req.connId).sendMessage(STATUS_JID, { react: { text: '\u2764\uFE0F', key: { remoteJid: STATUS_JID, id: messageId, participant: owner } } });
+  const readReceipts = await checkReadReceipts(req.connId);
+  const warning = readReceipts !== 'all' ? READ_RECEIPTS_WARNING : undefined;
+  if (warning) log.warn('/status/like succeeded but read receipts are off; the like likely will not be visible.');
+  res.json({ success: true, ...(warning && { warning }) });
+}));
+
+router.post('/reply', checkConnection, route('POST /status/reply', async (req, res) => {
+  const b = V.bodyOf(req);
+  const owner = V.jid(b.statusOwnerJid, 'statusOwnerJid');
+  const messageId = V.messageId(b.messageId);
+  const text = V.text(b.text, 'text', { max: 4096 });
+  const result = await getSock(req.connId).sendMessage(owner, { text, contextInfo: { stanzaId: messageId, participant: owner, remoteJid: STATUS_JID, quotedMessage: { conversation: '' } } });
+  log.info('Status reply sent', { id: result.key.id });
+  res.json({ success: true, messageId: result.key.id });
+}));
 
 module.exports = router;
