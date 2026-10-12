@@ -39,20 +39,21 @@ const { handleEvents } = require('./handler');
 const store         = require('./store');
 const webhook       = require('./webhook');
 const rateLimiter   = require('./rateLimiter');
+const safety        = require('./safety');
+const { RECONNECT } = require('./safety/constants');
 
 const OWNER_ID          = `${os.hostname()}:${process.pid}:${crypto.randomBytes(4).toString('hex')}`;
 const TICK_MS           = 5_000;
 const LEASE_TTL_MS      = leases.LEASE_TTL_SEC * 1000;
 const LEASE_SAFETY_MS   = 5_000;
-const RECONNECT_BASE_MS = 5_000;
-const RECONNECT_MAX_MS  = 300_000;
-const REPLACED_COOLDOWN_MS = 60_000;
+const VERSION_TTL_MS    = 6 * 3_600_000;   // WhatsApp Web version is cached for hours
 
 const states = new Map(); // connection id -> runtime state
 let stopping  = false;
 let tickTimer = null;
 let ticking   = false;
 let tickAgain = false;
+let lastBootSlot = 0;   // staggers the first connect of every linked connection after a boot
 
 class PairingError extends Error {
   // The message is written for the caller and is safe to return.
@@ -86,6 +87,7 @@ function newState(row) {
     reconnectCount: 0,
     socketCreatedAt: 0,
     linkDirty: false,
+    bootScheduled: false,
     lastError: null,
     deleted: false,
   };
@@ -110,6 +112,27 @@ function publicStatus(s) {
 }
 
 function getSock(id) { const s = states.get(id); return s ? s.sock : null; }
+
+// The safety engine reaches the socket through these, never by importing this file.
+safety.configure({
+  getSock,
+  isConnected: (id) => { const s = states.get(id); return !!(s && s.status === 'connected' && s.sock); },
+});
+
+// Read receipts and presence are never sent automatically. The public
+// readMessages and sendPresenceUpdate of the socket are replaced by functions
+// that refuse; the real ones live on sock.explicit and are only used by routes
+// that a caller invoked on purpose (and by typing before a send).
+function lockAutomaticSignals(sock) {
+  const explicit = {
+    readMessages: sock.readMessages.bind(sock),
+    sendPresenceUpdate: sock.sendPresenceUpdate.bind(sock),
+  };
+  const refuse = async () => { throw new Error('Automatic read receipts and presence updates are disabled; use the explicit API calls.'); };
+  sock.readMessages = refuse;
+  sock.sendPresenceUpdate = refuse;
+  sock.explicit = explicit;
+}
 
 function getConnectionStatus(id) {
   const s = states.get(id);
@@ -179,7 +202,7 @@ const FALLBACK_VERSION = [2, 3000, 1015901307];
 let versionCache = { value: null, at: 0 };
 
 async function fetchVersion() {
-  if (versionCache.value && Date.now() - versionCache.at < 3_600_000) return versionCache.value;
+  if (versionCache.value && Date.now() - versionCache.at < VERSION_TTL_MS) return versionCache.value;
   try {
     const res = await fetch(VERSION_URL, { signal: AbortSignal.timeout(8_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -188,14 +211,31 @@ async function fetchVersion() {
     versionCache = { value: json.version, at: Date.now() };
     return json.version;
   } catch (err) {
-    log.warn(`Could not fetch the latest WhatsApp Web version (${err.message}); using ${FALLBACK_VERSION.join('.')}.`);
-    return FALLBACK_VERSION;
+    // Keep using the last good value (and retry in 10 minutes), else the built-in fallback.
+    const stale = versionCache.value;
+    if (stale) versionCache = { value: stale, at: Date.now() - VERSION_TTL_MS + 10 * 60_000 };
+    log.warn(`Could not fetch the latest WhatsApp Web version (${err.message}); using ${(stale || FALLBACK_VERSION).join('.')}.`);
+    return stale || FALLBACK_VERSION;
   }
 }
 
 // ── Socket lifecycle ──────────────────────────────────────────────────
+// Exponential backoff with random jitter. Never a tight loop: at least the base delay.
 function backoffMs(count) {
-  return Math.min(RECONNECT_BASE_MS * Math.pow(2, Math.max(0, count - 1)), RECONNECT_MAX_MS);
+  const raw = Math.min(RECONNECT.baseMs * Math.pow(2, Math.max(0, count - 1)), RECONNECT.maxMs);
+  const j = 1 + (Math.random() * 2 - 1) * RECONNECT.jitter;
+  return Math.max(RECONNECT.baseMs, Math.round(raw * j));
+}
+
+// First connect of each linked connection after a boot: the first goes at
+// once, the others follow with random 20 to 60 second gaps, so a redeploy
+// does not look like a mass reconnect from one address.
+function nextBootSlot() {
+  const now = Date.now();
+  const [lo, hi] = RECONNECT.bootGapMs;
+  const slot = lastBootSlot ? Math.max(now, lastBootSlot + lo + Math.random() * (hi - lo)) : now;
+  lastBootSlot = slot;
+  return Math.round(slot);
 }
 
 function wake() {
@@ -221,6 +261,7 @@ async function connectSocket(id) {
 
     const version   = await fetchVersion();
     const authStore = await useEncryptedPostgresAuthState(id);
+    await safety.attach(id);   // loads saved counters while this instance holds the lease
 
     if (s.deleted || stopping || !s.held) { s.status = 'disconnected'; return null; }
 
@@ -268,6 +309,7 @@ async function connectSocket(id) {
       },
     });
 
+    lockAutomaticSignals(sock);
     s.authStore       = authStore;
     s.sock            = sock;
     s.socketCreatedAt = Date.now();
@@ -300,6 +342,9 @@ async function onConnectionUpdate(s, sock, update) {
 
   if (connection === 'open') {
     const jid = (sock.user && sock.user.id) || '';
+    // A number linked just now (not a reconnect of an already linked one)
+    // starts its warm-up from zero.
+    const fresh = s.linkState !== 'linked';
     s.status         = 'connected';
     s.reconnectCount = 0;
     s.nextAttemptAt  = 0;
@@ -312,8 +357,10 @@ async function onConnectionUpdate(s, sock, update) {
       phone: jid.split('@')[0].split(':')[0],
     };
     log.info(`WhatsApp connected for "${s.name}".`, { phone: s.user.phone });
+    store.addActivity(s.id, 'connected', { phone: s.user.phone });
     try {
-      await connectionsDb.markLinked(s.id, s.user.phone);
+      await connectionsDb.markLinked(s.id, s.user.phone, fresh);
+      if (fresh) safety.onFreshLink(s.id, Date.now());
       s.linkDirty = false;
     } catch (err) {
       s.linkDirty = true; // retried by the supervisor
@@ -333,6 +380,15 @@ async function onConnectionUpdate(s, sock, update) {
   s.user   = null;
   s.lastError = detail ? `Disconnected (${code || 'no code'}): ${detail}` : `Disconnected (${code || 'no code'})`;
   connectionsDb.setStatus(s.id, 'disconnected').catch(() => {});
+  if (code !== DisconnectReason.restartRequired) safety.noteDisconnect(s.id, code);
+
+  if (code === DisconnectReason.forbidden) {
+    // WhatsApp refused this account. Reconnecting would only make it worse.
+    s.pairing = false;
+    s.nextAttemptAt = Infinity;
+    log.warn(`WhatsApp refused connection "${s.name}" (forbidden). Reconnecting has been stopped.`);
+    return;
+  }
 
   if (code === DisconnectReason.loggedOut) {
     s.pairing = false;
@@ -360,8 +416,11 @@ async function onConnectionUpdate(s, sock, update) {
   if (code === DisconnectReason.restartRequired) {
     s.nextAttemptAt = Date.now();                 // expected right after a successful pairing
   } else if (code === DisconnectReason.connectionReplaced) {
-    s.nextAttemptAt = Date.now() + REPLACED_COOLDOWN_MS;
-    log.warn(`Connection "${s.name}" was replaced by another session of the same account. Waiting before reconnecting.`);
+    // Reconnecting would fight the other session. Only a manual reconnect
+    // (POST /session/reconnect) or a restart brings it back.
+    s.nextAttemptAt = Infinity;
+    log.warn(`Connection "${s.name}" was replaced by another session of the same account. Not reconnecting automatically.`);
+    return;
   } else {
     s.reconnectCount += 1;
     const delay = backoffMs(s.reconnectCount);
@@ -457,6 +516,7 @@ function dropLocal(id) {
   store.purgeConnection(id);
   webhook.drop(id);
   rateLimiter.dropGate(id);
+  safety.drop(id);
   states.delete(id);
 }
 
@@ -472,6 +532,19 @@ async function removeConnection(id) {
     await releaseLease(s);
   }
   dropLocal(id);
+}
+
+// Manual reconnect, for a connection that stopped on purpose (replaced by
+// another session). Not allowed after a logout or while WhatsApp forbids it.
+function requestReconnect(id) {
+  const s = states.get(id);
+  if (!s) throw new PairingError(404, 'Connection not found.');
+  if (s.linkState !== 'linked') throw new PairingError(409, 'This connection is not linked. Link it from the dashboard.');
+  if (safety.isConnectBlocked(id)) throw new PairingError(409, 'WhatsApp refused this connection. Reconnecting is blocked until the protective pause ends.');
+  if (s.status === 'connected' || s.status === 'connecting') return;
+  s.nextAttemptAt = 0;
+  s.reconnectCount = 0;
+  wake();
 }
 
 // ── Supervisor ────────────────────────────────────────────────────────
@@ -532,6 +605,11 @@ async function tickOnce() {
         continue;
       }
       if (s.connecting || s.status === 'connecting') continue;
+      if (safety.isConnectBlocked(s.id)) continue;   // forbidden by WhatsApp: no reconnecting
+      if (!s.bootScheduled && !s.pairing && r.linkState === 'linked' && s.status === 'disconnected') {
+        s.bootScheduled = true;
+        s.nextAttemptAt = Math.max(s.nextAttemptAt === Infinity ? 0 : s.nextAttemptAt, nextBootSlot());
+      }
       if (Date.now() < s.nextAttemptAt) continue;
 
       await connectSocket(s.id).catch(() => {}); // already logged inside
@@ -577,6 +655,7 @@ async function stopAll() {
 
   await Promise.all(list.map(s => (s.authStore ? s.authStore.flush().catch(() => {}) : null)));
   await webhook.flush(8_000);
+  await safety.flushAll().catch(() => {});   // counters are saved before leases are released
 
   try {
     if (db.isReady()) await leases.releaseAll(OWNER_ID);
@@ -589,6 +668,6 @@ async function stopAll() {
 module.exports = {
   OWNER_ID, PairingError,
   getSock, getConnectionStatus, getRuntimeInfo, getAllLiveStatuses,
-  beginPairing, logoutConnection, removeConnection,
+  beginPairing, logoutConnection, removeConnection, requestReconnect,
   startSupervisor, stopAll,
 };

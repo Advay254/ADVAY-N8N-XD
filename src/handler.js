@@ -3,13 +3,23 @@
 const { jidNormalizedUser } = require('@whiskeysockets/baileys');
 const { enqueue, isEventEnabled } = require('./webhook');
 const { storeMessage }      = require('./store');
+const store                 = require('./store');
 const { downloadMedia }     = require('./media');
 const connectionsDb         = require('./db/connections');
+const safety                = require('./safety');
+const jids                  = require('./jids');
 
 // [PATCH] Baileys WAMessageStatus ack levels, mapped to the same terms
 // WhatsApp's own UI uses: single grey tick (sent), double grey (delivered),
 // double blue (read), and the voice-note/view-once-specific "played".
 const ACK_STATUS_MAP = { 2: 'sent', 3: 'delivered', 4: 'read', 5: 'played' };
+
+// Messages that arrive with upsert type "append" are offline messages
+// (received while this service was reconnecting) or the echo of messages this
+// connection sent itself. Offline messages from other people are real news and
+// are processed; anything older than this is old history and is ignored.
+const APPEND_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const SEEN_MAX = 5_000;
 
 // connId is the connection's database id. Every event is queued for THIS
 // connection's own webhook, signed with its own secret, and filtered by its
@@ -21,32 +31,70 @@ function handleEvents(sock, connId) {
     return row ? row.settings.downloadMedia : true;
   };
 
+  // The same message can arrive twice (for example as an offline message and
+  // again live). It is only handled once.
+  const seen = new Map();
+  const firstTime = (id) => {
+    if (!id) return true;
+    if (seen.has(id)) return false;
+    seen.set(id, 1);
+    if (seen.size > SEEN_MAX) seen.delete(seen.keys().next().value);
+    return true;
+  };
+
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
-    if (type !== 'notify') return;
+    if (type !== 'notify' && type !== 'append') return;
     for (const message of messages) {
       try {
         if (!message.message) continue;
-        const msgContent =
-          message.message.ephemeralMessage?.message ||
-          message.message.viewOnceMessage?.message  ||
-          message.message;
+        if (type === 'append') {
+          // The echo of our own sends also arrives as "append"; never forward it.
+          if (message.key.fromMe) continue;
+          if (Date.now() - toMs(message.messageTimestamp) > APPEND_MAX_AGE_MS) continue;
+        }
+        if (!firstTime(message.key.id)) continue;
+
+        const msgContent = unwrapMessage(message.message);
         const jid = jidNormalizedUser(message.key.remoteJid);
         storeMessage(jid, message, connId);
-        if (jid === 'status@broadcast') { await handleStatus(message, msgContent, connId, wantsMedia()); continue; }
+        learnMapping(connId, message.key);
+
+        // The safety engine learns who has messaged this number: people who
+        // wrote to us are replies, not first contact.
+        if (!message.key.fromMe && jid !== 'status@broadcast' && jids.isIndividual(jid)) {
+          safety.noteInbound(connId, [jid, message.key.remoteJidAlt, store.pnForLid(connId, jid), store.lidForPn(connId, jid)].filter(Boolean), toMs(message.messageTimestamp));
+        }
+
+        if (jid === 'status@broadcast') { await handleStatus(sock, message, msgContent, connId, wantsMedia()); continue; }
         if (msgContent.reactionMessage) {
+          const who = message.key.participant || jid;
           enqueue(connId, 'message.reaction', {
             chatId: jid, reactedMessageId: msgContent.reactionMessage.key?.id || null,
-            emoji: msgContent.reactionMessage.text, sender: jidNormalizedUser(message.key.participant || jid),
+            emoji: msgContent.reactionMessage.text, sender: jidNormalizedUser(who),
+            senderPhone: await phoneOf(sock, connId, jidNormalizedUser(who), [message.key.participantAlt, message.key.remoteJidAlt]),
             fromMe: message.key.fromMe, timestamp: toMs(message.messageTimestamp),
           });
           continue;
         }
         if (!isEventEnabled(connId, 'message.received')) continue;
-        const payload = await buildMessagePayload(message, msgContent, jid, wantsMedia(), connId);
+        const payload = await buildMessagePayload(sock, message, msgContent, jid, wantsMedia(), connId);
         enqueue(connId, 'message.received', payload);
       } catch { /* one bad message must not stop the rest of the batch */ }
     }
   });
+
+  // Conversations that already existed before this service saw them count as
+  // known contacts, not first contact.
+  const markChats = (chats) => {
+    for (const c of chats || []) {
+      if (c && c.id && jids.isIndividual(jidNormalizedUser(c.id))) {
+        const ts = toMs(c.conversationTimestamp, true);
+        safety.noteKnown(connId, jidNormalizedUser(c.id), ts || 1);
+      }
+    }
+  };
+  sock.ev.on('chats.upsert', markChats);
+  sock.ev.on('messaging-history.set', ({ chats }) => markChats(chats));
 
   sock.ev.on('messages.update', updates => {
     for (const { key, update } of updates) {
@@ -97,40 +145,115 @@ function handleEvents(sock, connId) {
   });
 }
 
-async function buildMessagePayload(message, msgContent, jid, downloadEnabled, connId) {
+// ── Phone numbers and lid identifiers ─────────────────────────────────
+// Newer WhatsApp versions can address a person by a "lid" instead of a phone
+// number. Where Baileys exposes the phone-based form (alternative fields on the
+// message key, a mapping store, or its own lid mapping) it is used, so
+// payloads keep carrying real phone numbers.
+function learnMapping(connId, key) {
+  const pairs = [[key.remoteJid, key.remoteJidAlt], [key.participant, key.participantAlt]];
+  for (const [a, b] of pairs) {
+    if (!a || !b) continue;
+    if (jids.isLid(a) && jids.isPn(b)) store.setLidPn(connId, a, b);
+    else if (jids.isPn(a) && jids.isLid(b)) store.setLidPn(connId, b, a);
+  }
+}
+
+async function phoneOf(sock, connId, jid, alts) {
+  const j = jids.bare(jid);
+  if (jids.isPn(j)) return jids.userPart(j);
+  for (const a of alts || []) {
+    if (jids.isPn(a)) { if (jids.isLid(j)) store.setLidPn(connId, j, a); return jids.userPart(a); }
+  }
+  if (jids.isLid(j)) {
+    const known = store.pnForLid(connId, j);
+    if (known) return jids.userPart(known);
+    try {
+      const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(j);
+      if (pn && jids.isPn(jids.bare(pn))) { store.setLidPn(connId, j, pn); return jids.userPart(pn); }
+    } catch { /* not available in this Baileys version */ }
+  }
+  return jids.userPart(j);
+}
+
+async function buildMessagePayload(sock, message, msgContent, jid, downloadEnabled, connId) {
   const isGroup = jid.endsWith('@g.us');
   const sender  = jidNormalizedUser(message.key.participant || jid);
+  const senderAlts = [message.key.participantAlt, isGroup ? null : message.key.remoteJidAlt];
   const payload = {
     chatId: jid, messageId: message.key.id, fromMe: message.key.fromMe,
-    sender, senderPhone: sender.split('@')[0], pushName: message.pushName || null,
+    sender, senderPhone: await phoneOf(sock, connId, sender, senderAlts),
+    senderLid: jids.isLid(sender) ? sender : (store.lidForPn(connId, sender) || null),
+    pushName: message.pushName || null,
     isGroup, timestamp: toMs(message.messageTimestamp),
     type: getMessageType(msgContent), text: extractText(msgContent),
     quotedMessageId: extractQuotedId(msgContent), mentions: extractMentions(msgContent), media: null,
   };
+  if (!isGroup) payload.chatPhone = await phoneOf(sock, connId, jid, [message.key.remoteJidAlt]);
   if (downloadEnabled && isMediaMessage(msgContent)) {
-    payload.media = await downloadMedia(message, connectionsDb.maxMediaBytesFor(connId)).catch(() => ({ error: 'Download failed.' }));
+    payload.media = await downloadMedia({ ...message, message: msgContent }, connectionsDb.maxMediaBytesFor(connId)).catch(() => ({ error: 'Download failed.' }));
   }
   return payload;
 }
 
-async function handleStatus(message, msgContent, connId, downloadEnabled) {
-  if (!isEventEnabled(connId, 'status.received')) return;
+async function handleStatus(sock, message, msgContent, connId, downloadEnabled) {
   const sender = jidNormalizedUser(message.key.participant || message.key.remoteJid);
+  const type = getMessageType(msgContent);
   const payload = {
-    sender, senderPhone: sender.split('@')[0], pushName: message.pushName || null,
+    sender, senderPhone: await phoneOf(sock, connId, sender, [message.key.participantAlt]),
+    senderLid: jids.isLid(sender) ? sender : (store.lidForPn(connId, sender) || null),
+    pushName: message.pushName || null,
     messageId: message.key.id, timestamp: toMs(message.messageTimestamp),
-    type: getMessageType(msgContent), text: extractText(msgContent), media: null,
+    type, text: extractText(msgContent), media: null,
   };
-  if (downloadEnabled && isMediaMessage(msgContent)) {
-    payload.media = await downloadMedia(message, connectionsDb.maxMediaBytesFor(connId)).catch(() => ({ error: 'Download failed.' }));
+  // A deleted status arrives as a protocol message that points at the original.
+  if (type === 'protocol') {
+    payload.deletedMessageId = msgContent.protocolMessage?.key?.id || null;
   }
-  enqueue(connId, 'status.received', payload);
+  const enabled = isEventEnabled(connId, 'status.received');
+  if (enabled && downloadEnabled && isMediaMessage(msgContent)) {
+    payload.media = await downloadMedia({ ...message, message: msgContent }, connectionsDb.maxMediaBytesFor(connId)).catch(() => ({ error: 'Download failed.' }));
+  }
+  // Kept in a bounded in-memory log (newest first), without inline file data.
+  const logged = { ...payload, receivedAt: Date.now() };
+  if (logged.media && typeof logged.media === 'object') { logged.media = { ...logged.media }; delete logged.media.base64; }
+  store.addStatus(connId, logged);
+  if (enabled) enqueue(connId, 'status.received', payload);
 }
 
-function toMs(ts) {
-  if (!ts) return Date.now();
-  const n = typeof ts === 'object' ? (ts.low || 0) : Number(ts);
+function toMs(ts, allowZero) {
+  if (!ts) return allowZero ? 0 : Date.now();
+  let n;
+  if (typeof ts === 'object') n = typeof ts.toNumber === 'function' ? ts.toNumber() : (ts.low || 0);
+  else n = Number(ts);
+  if (!Number.isFinite(n) || n <= 0) return allowZero ? 0 : Date.now();
   return n * 1000;
+}
+
+// ── Message content helpers ───────────────────────────────────────────
+// Containers that only wrap the real message.
+const WRAPPERS = [
+  'ephemeralMessage', 'viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension',
+  'documentWithCaptionMessage', 'deviceSentMessage', 'editedMessage',
+];
+// Keys that are encryption or housekeeping data, never the content itself.
+const HOUSEKEEPING = new Set([
+  'senderKeyDistributionMessage', 'messageContextInfo', 'fastRatchetKeySyncMessage',
+  'appStateSyncKeyShare', 'appStateSyncKeyRequest', 'appStateFatalExceptionNotification',
+  'reportingTokenInfo', 'messageSecret',
+]);
+
+function unwrapMessage(m) {
+  let cur = m;
+  for (let i = 0; i < 6 && cur; i++) {
+    let next = null;
+    for (const w of WRAPPERS) {
+      if (cur[w] && cur[w].message) { next = cur[w].message; break; }
+    }
+    if (!next) break;
+    cur = next;
+  }
+  return cur || {};
 }
 
 const MSG_TYPE_MAP = {
@@ -138,18 +261,31 @@ const MSG_TYPE_MAP = {
   videoMessage: 'video', audioMessage: 'audio', documentMessage: 'document',
   stickerMessage: 'sticker', locationMessage: 'location', liveLocationMessage: 'live_location',
   contactMessage: 'contact', contactsArrayMessage: 'contacts', pollCreationMessage: 'poll',
+  pollCreationMessageV2: 'poll', pollCreationMessageV3: 'poll',
   pollUpdateMessage: 'poll_vote', reactionMessage: 'reaction', protocolMessage: 'protocol',
   buttonsResponseMessage: 'button_reply', listResponseMessage: 'list_reply',
+  templateButtonReplyMessage: 'button_reply', ptvMessage: 'video_note',
 };
 
-function getMessageType(m) { if (!m) return 'unknown'; const k = Object.keys(m)[0]; return MSG_TYPE_MAP[k] || k || 'unknown'; }
+// The real content key. Housekeeping keys are skipped, so a message that
+// carries senderKeyDistributionMessage next to an image is reported as "image".
+function getMessageType(m) {
+  if (!m) return 'unknown';
+  const content = unwrapMessage(m);
+  const keys = Object.keys(content).filter(k => !HOUSEKEEPING.has(k) && content[k] !== undefined && content[k] !== null);
+  if (!keys.length) return 'unknown';
+  const known = keys.find(k => MSG_TYPE_MAP[k]);
+  const k = known || keys[0];
+  return MSG_TYPE_MAP[k] || k;
+}
 function extractText(m) {
   if (!m) return '';
   return m.conversation || m.extendedTextMessage?.text || m.imageMessage?.caption ||
     m.videoMessage?.caption || m.documentMessage?.caption ||
     m.buttonsResponseMessage?.selectedButtonId ||
     m.listResponseMessage?.singleSelectReply?.selectedRowId ||
-    m.pollCreationMessage?.name || '';
+    m.templateButtonReplyMessage?.selectedId ||
+    m.pollCreationMessage?.name || m.pollCreationMessageV2?.name || m.pollCreationMessageV3?.name || '';
 }
 function extractQuotedId(m) {
   if (!m) return null;
@@ -171,4 +307,4 @@ function isMediaMessage(m) {
   return !!(m && (m.imageMessage || m.videoMessage || m.audioMessage || m.documentMessage || m.stickerMessage));
 }
 
-module.exports = { handleEvents };
+module.exports = { handleEvents, getMessageType, unwrapMessage, extractText, toMs };

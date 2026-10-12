@@ -40,6 +40,15 @@ function buildCsp(directives) {
 
 const LOGIN_CSP = buildCsp(PAGE_CSP_BASE);
 
+// The public landing page: scripts, styles and images from this service only,
+// no inline scripts. Inline style attributes and Google Fonts, as on the other
+// pages. It makes one same-origin request (/health). No other page's policy is
+// changed by this.
+const LANDING_CSP = buildCsp({
+  ...PAGE_CSP_BASE,
+  'form-action': ["'none'"],
+});
+
 const DASHBOARD_CSP = buildCsp({
   ...PAGE_CSP_BASE,
   'script-src': [...PAGE_CSP_BASE['script-src'], BMC.script],
@@ -94,10 +103,4 @@ function csrfGuard(req, res, next) {
   next();
 }
 
-// Plain page for the public root: says nothing about what runs here.
-function rootPage(req, res) {
-  res.set('Cache-Control', 'no-store');
-  res.status(200).type('html').send('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>OK</title></head><body>OK</body></html>');
-}
-
-module.exports = { securityHeaders, csrfGuard, rootPage, LOGIN_CSP, DASHBOARD_CSP, API_CSP, CSRF_HEADER };
+module.exports = { securityHeaders, csrfGuard, LOGIN_CSP, DASHBOARD_CSP, LANDING_CSP, API_CSP, CSRF_HEADER };

@@ -19,6 +19,16 @@ const UPSTREAM_MESSAGES = {
 };
 
 function fail(res, err, context) {
+  // Ban protection rejections say which rule applied and when to retry.
+  if (err && err.safety && Number.isInteger(err.statusCode)) {
+    const body = { success: false, error: err.message, rule: err.rule, ...(err.details || {}) };
+    if (err.retryAfterMs > 0) {
+      const sec = Math.max(1, Math.ceil(err.retryAfterMs / 1000));
+      res.setHeader('Retry-After', String(sec));
+      body.retryAfterSeconds = sec;
+    }
+    return res.status(err.statusCode).json(body);
+  }
   if (err && err.expose && Number.isInteger(err.statusCode)) {
     return res.status(err.statusCode).json({ success: false, error: err.message });
   }
