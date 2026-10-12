@@ -2,6 +2,9 @@
 
 // mergeParams:true. Mounted at /status (API key) and
 // /sessions/:name/status (any named session).
+//
+// All posting, viewing, reacting, liking and replying goes through the safety
+// engine (see src/safety), each with its own daily limit.
 const router  = require('express').Router({ mergeParams: true });
 const log     = require('../log');
 const { getSock }          = require('../connection');
@@ -9,31 +12,35 @@ const { checkConnection }  = require('../middleware');
 const { uploadSingleFile, fetchUrlMedia } = require('../media');
 const { maxMediaBytes }    = require('../db/connections');
 const { route }            = require('../http');
+const store                = require('../store');
+const safety               = require('../safety');
+const { dispatch, messageId: pickMessageId } = require('../safety/dispatch');
 const V                    = require('../validate');
 
 const STATUS_JID = 'status@broadcast';
 
-// [PATCH] ── Read-receipts privacy check ──────────────────────────────
-// Root cause of "view/react on statuses silently do nothing": WhatsApp's
-// own account-level "Read Receipts" privacy toggle governs status view
-// receipts too, not just chat read receipts — it's a single shared
-// setting, there's no separate one for statuses. Baileys' readMessages()
-// checks this same setting (see node_modules/@whiskeysockets/baileys/
-// lib/Socket/messages-send.js): if it's off, every read receipt Baileys
-// sends — including for statuses — goes out with type "read-self" instead
-// of "read". A "read-self" receipt updates *your own* device state only;
-// it is never delivered to the other party, so nothing shows up for them,
-// and it can also stop WhatsApp's servers from registering you as a
-// legitimate viewer of that status — which is very likely why the
-// follow-up reaction silently does nothing too, since a react implies a
-// prior, real view. None of this throws an error anywhere: Baileys
-// considers a "read-self" receipt a completely successful send, so the
-// HTTP call to /status/view or /status/react returns 200 either way. This
-// helper surfaces that state directly in the response instead of leaving
-// it invisible.
-// [PATCH] Multi-session: this is now a per-session cache (Map), since each
-// WhatsApp account has its own independent Read Receipts privacy setting —
-// a single shared variable would leak one session's setting onto another.
+// ── Who a status post is addressed to ─────────────────────────────────
+// WhatsApp delivers a status only to the people it is addressed to. Baileys
+// sends to status@broadcast and needs the list of recipient JIDs as the
+// `statusJidList` option; without it nobody but the account's own devices
+// receives the post. The list is built from the connection's known contacts
+// and chats (recent chats first), capped.
+function audienceOrFail(connId) {
+  const list = store.statusAudience(connId, safety.knownJids(connId));
+  if (!list.length) {
+    throw Object.assign(new Error(
+      'This connection does not know any contacts yet, so a status post would reach nobody. Wait a minute after connecting for contacts to sync, or receive a message first, then try again.'),
+    { name: 'ValidationError', statusCode: 409, expose: true });
+  }
+  return list;
+}
+
+// ── Read-receipts privacy check ───────────────────────────────────────
+// WhatsApp's account-level "Read Receipts" privacy setting governs status
+// views too. With it off, Baileys sends a "read-self" receipt, which updates
+// only your own device and is never delivered to the status owner. The call
+// still succeeds, so the response carries a warning instead of leaving this
+// invisible. The value is cached per connection.
 const readReceiptsCache = new Map();
 async function checkReadReceipts(connId, force = false) {
   try {
@@ -49,39 +56,62 @@ async function checkReadReceipts(connId, force = false) {
 }
 const READ_RECEIPTS_WARNING =
   'Read Receipts are OFF for this WhatsApp account. WhatsApp uses this single ' +
-  'setting for status views too — with it off, Baileys sends a "read-self" ' +
-  'receipt that never reaches the other person, so views/reactions on ' +
-  'statuses will appear to succeed here but never show up for them. Turn on ' +
-  'Settings → Privacy → Read Receipts on the connected phone (this also ' +
-  'affects normal chat read receipts, it isn\'t status-specific), or call ' +
+  'setting for status views too. With it off, Baileys sends a "read-self" ' +
+  'receipt that never reaches the other person, so views and reactions on ' +
+  'statuses appear to succeed here but never show up for them. Turn on ' +
+  'Settings, Privacy, Read Receipts on the connected phone (this also ' +
+  'affects normal chat read receipts, it is not status-specific), or call ' +
   'POST .../status/privacy/read-receipts to enable it from here.';
 
-// GET /status/privacy: check whether read receipts are actually on.
+const warnShape = (connId, what) => async () => {
+  const readReceipts = await checkReadReceipts(connId);
+  if (readReceipts === 'all') return {};
+  log.warn(`/status/${what} succeeded but read receipts are off; it will likely not be visible to them.`);
+  return { warning: READ_RECEIPTS_WARNING };
+};
+
 router.get('/privacy', checkConnection, route('GET /status/privacy', async (req, res) => {
   const readReceipts = await checkReadReceipts(req.connId, true);
   const enabled = readReceipts === 'all';
   res.json({ success: true, readReceipts, enabled, warning: enabled ? null : READ_RECEIPTS_WARNING });
 }));
 
-// POST /status/privacy/read-receipts: turn read receipts on (or off).
 // This is one account-wide WhatsApp setting, so enabling it for statuses also
 // enables it for ordinary chats. WhatsApp offers no way to split the two.
 router.post('/privacy/read-receipts', checkConnection, route('POST /status/privacy/read-receipts', async (req, res) => {
   const enabled = V.bool(V.bodyOf(req).enabled, 'enabled', true);
+  safety.guard(req.connId);
   await getSock(req.connId).updateReadReceiptsPrivacy(enabled ? 'all' : 'none');
   const readReceipts = await checkReadReceipts(req.connId, true);
   log.info(`Read receipts privacy set to "${readReceipts}".`);
   res.json({ success: true, readReceipts });
 }));
 
+// Statuses received by this connection, newest first (bounded, in memory).
+router.get('/received', checkConnection, route('GET /status/received', async (req, res) => {
+  const limit = V.int(req.query.limit, 'limit', { min: 1, max: 200, def: 50 });
+  const items = store.listStatuses(req.connId, limit);
+  res.json({ success: true, returned: items.length, statuses: items });
+}));
+
+// ── Posting ───────────────────────────────────────────────────────────
 router.post('/text', checkConnection, route('POST /status/text', async (req, res) => {
   const b = V.bodyOf(req);
   const text = V.text(b.text, 'text', { max: 700 });
   const backgroundColor = V.hexColor(b.backgroundColor, 'backgroundColor', '#075E54');
   const font = V.int(b.font, 'font', { min: 0, max: 10, def: 0 });
-  const result = await getSock(req.connId).sendMessage(STATUS_JID, { text, backgroundColor, font });
-  log.info('Status text posted', { id: result.key.id });
-  res.json({ success: true, messageId: result.key.id });
+  safety.precheck(req.connId, { action: 'statusPost' });
+  const statusJidList = audienceOrFail(req.connId);
+  await dispatch(req, res, {
+    action: 'statusPost',
+    // Colour and font are message OPTIONS in Baileys; they are also kept in the
+    // content for versions that read them there.
+    run: async (sock) => {
+      const result = await sock.sendMessage(STATUS_JID, { text, backgroundColor, font }, { backgroundColor, font, statusJidList });
+      log.info('Status text posted', { id: result.key.id, recipients: statusJidList.length });
+      return result;
+    },
+  }, (r) => ({ ...pickMessageId(r), recipients: statusJidList.length }));
 }));
 
 async function statusMedia(req, b) {
@@ -94,63 +124,90 @@ async function statusMedia(req, b) {
 router.post('/image', checkConnection, uploadSingleFile, route('POST /status/image', async (req, res) => {
   const b = V.bodyOf(req);
   const caption = V.text(b.caption, 'caption', { max: 700, required: false }) || '';
+  safety.precheck(req.connId, { action: 'statusPost' });
+  const statusJidList = audienceOrFail(req.connId);
   const buffer = await statusMedia(req, b);
-  const result = await getSock(req.connId).sendMessage(STATUS_JID, { image: buffer, caption });
-  log.info('Status image posted', { id: result.key.id });
-  res.json({ success: true, messageId: result.key.id });
+  await dispatch(req, res, {
+    action: 'statusPost',
+    run: async (sock) => {
+      const result = await sock.sendMessage(STATUS_JID, { image: buffer, caption }, { statusJidList });
+      log.info('Status image posted', { id: result.key.id, recipients: statusJidList.length });
+      return result;
+    },
+  }, (r) => ({ ...pickMessageId(r), recipients: statusJidList.length }));
 }));
 
 router.post('/video', checkConnection, uploadSingleFile, route('POST /status/video', async (req, res) => {
   const b = V.bodyOf(req);
   const caption = V.text(b.caption, 'caption', { max: 700, required: false }) || '';
+  safety.precheck(req.connId, { action: 'statusPost' });
+  const statusJidList = audienceOrFail(req.connId);
   const buffer = await statusMedia(req, b);
-  const result = await getSock(req.connId).sendMessage(STATUS_JID, { video: buffer, caption });
-  log.info('Status video posted', { id: result.key.id });
-  res.json({ success: true, messageId: result.key.id });
+  await dispatch(req, res, {
+    action: 'statusPost',
+    run: async (sock) => {
+      const result = await sock.sendMessage(STATUS_JID, { video: buffer, caption }, { statusJidList });
+      log.info('Status video posted', { id: result.key.id, recipients: statusJidList.length });
+      return result;
+    },
+  }, (r) => ({ ...pickMessageId(r), recipients: statusJidList.length }));
 }));
+
+// ── Reacting, viewing, liking, replying ───────────────────────────────
+// A reaction to a status is addressed to the status owner, so the owner is the
+// recipient list for it.
+function reactionKey(owner, messageId) {
+  return { remoteJid: STATUS_JID, id: messageId, participant: owner, fromMe: false };
+}
 
 router.post('/react', checkConnection, route('POST /status/react', async (req, res) => {
   const b = V.bodyOf(req);
   const owner = V.jid(b.statusOwnerJid, 'statusOwnerJid');
   const messageId = V.messageId(b.messageId);
   const emoji = V.emoji(b.emoji, 'emoji');
-  await getSock(req.connId).sendMessage(STATUS_JID, { react: { text: emoji, key: { remoteJid: STATUS_JID, id: messageId, participant: owner } } });
-  const readReceipts = await checkReadReceipts(req.connId);
-  const warning = readReceipts !== 'all' ? READ_RECEIPTS_WARNING : undefined;
-  if (warning) log.warn('/status/react succeeded but read receipts are off; the reaction likely will not be visible.');
-  res.json({ success: true, ...(warning && { warning }) });
+  await dispatch(req, res, {
+    action: 'statusInteract',
+    run: (sock) => sock.sendMessage(STATUS_JID, { react: { text: emoji, key: reactionKey(owner, messageId) } }, { statusJidList: [owner] }),
+  }, warnShape(req.connId, 'react'));
 }));
 
 router.post('/view', checkConnection, route('POST /status/view', async (req, res) => {
   const b = V.bodyOf(req);
   const messageId = V.messageId(b.messageId);
   const participant = V.jid(b.participant, 'participant');
-  await getSock(req.connId).readMessages([{ remoteJid: STATUS_JID, id: messageId, fromMe: false, participant }]);
-  const readReceipts = await checkReadReceipts(req.connId);
-  const warning = readReceipts !== 'all' ? READ_RECEIPTS_WARNING : undefined;
-  if (warning) log.warn('/status/view succeeded but read receipts are off; the view will not be visible to them.');
-  res.json({ success: true, ...(warning && { warning }) });
+  await dispatch(req, res, {
+    action: 'statusView',
+    noHealth: true,
+    run: (sock) => sock.explicit.readMessages([{ remoteJid: STATUS_JID, id: messageId, fromMe: false, participant }]),
+  }, warnShape(req.connId, 'view'));
 }));
 
 router.post('/like', checkConnection, route('POST /status/like', async (req, res) => {
   const b = V.bodyOf(req);
   const owner = V.jid(b.statusOwnerJid, 'statusOwnerJid');
   const messageId = V.messageId(b.messageId);
-  await getSock(req.connId).sendMessage(STATUS_JID, { react: { text: '\u2764\uFE0F', key: { remoteJid: STATUS_JID, id: messageId, participant: owner } } });
-  const readReceipts = await checkReadReceipts(req.connId);
-  const warning = readReceipts !== 'all' ? READ_RECEIPTS_WARNING : undefined;
-  if (warning) log.warn('/status/like succeeded but read receipts are off; the like likely will not be visible.');
-  res.json({ success: true, ...(warning && { warning }) });
+  await dispatch(req, res, {
+    action: 'statusInteract',
+    run: (sock) => sock.sendMessage(STATUS_JID, { react: { text: '❤️', key: reactionKey(owner, messageId) } }, { statusJidList: [owner] }),
+  }, warnShape(req.connId, 'like'));
 }));
 
+// A reply is an ordinary message to the status owner that quotes the status.
 router.post('/reply', checkConnection, route('POST /status/reply', async (req, res) => {
   const b = V.bodyOf(req);
   const owner = V.jid(b.statusOwnerJid, 'statusOwnerJid');
   const messageId = V.messageId(b.messageId);
   const text = V.text(b.text, 'text', { max: 4096 });
-  const result = await getSock(req.connId).sendMessage(owner, { text, contextInfo: { stanzaId: messageId, participant: owner, remoteJid: STATUS_JID, quotedMessage: { conversation: '' } } });
-  log.info('Status reply sent', { id: result.key.id });
-  res.json({ success: true, messageId: result.key.id });
+  const quotedStatus = store.getMessage(STATUS_JID, messageId, req.connId)
+    || { key: reactionKey(owner, messageId), message: { conversation: '' } };
+  await dispatch(req, res, {
+    action: 'statusInteract', to: owner, typingChars: text.length,
+    run: async (sock) => {
+      const result = await sock.sendMessage(owner, { text }, { quoted: quotedStatus });
+      log.info('Status reply sent', { id: result.key.id });
+      return result;
+    },
+  });
 }));
 
 module.exports = router;

@@ -60,6 +60,9 @@ function settingsFrom(value) {
   if (value.maxMediaMb !== undefined) {
     out.maxMediaMb = V.int(value.maxMediaMb, 'settings.maxMediaMb', { min: 1, max: setting.HARD_MAX_MEDIA_MB });
   }
+  if (value.limitScale !== undefined) {
+    out.limitScale = V.float(value.limitScale, 'settings.limitScale', { min: 0.1, max: 1 });
+  }
   return out;
 }
 
@@ -71,7 +74,7 @@ router.get('/', guard, route('GET /sessions', async (req, res) => {
     maxConnections: setting.MAX_CONNECTIONS,
     eventTypes: connectionsDb.EVENT_TYPES,
     noisyEvents: connectionsDb.NOISY_EVENTS,
-    limits: { maxMediaMbCeiling: setting.HARD_MAX_MEDIA_MB, maxMediaMbDefault: setting.DEFAULT_MAX_MEDIA_MB },
+    limits: { maxMediaMbCeiling: setting.HARD_MAX_MEDIA_MB, maxMediaMbDefault: setting.DEFAULT_MAX_MEDIA_MB, limitScaleMin: 0.1, limitScaleMax: 1 },
     database: db.publicState(),
     connections: rows.map(r => view(r, live)),
   });

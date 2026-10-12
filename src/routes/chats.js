@@ -6,7 +6,11 @@ const { getSock }          = require('../connection');
 const { checkConnection }  = require('../middleware');
 const { getAllChats, getChat, getMessages } = require('../store');
 const { route }            = require('../http');
+const safety               = require('../safety');
 const V                    = require('../validate');
+
+// Chat changes are blocked during a protected pause. Read receipts are only
+// ever sent because a caller asked for them here.
 
 router.get('/', checkConnection, route('GET /chats', async (req, res) => {
   const limit  = V.int(req.query.limit,  'limit',  { min: 1, max: 200, def: 50 });
@@ -35,13 +39,15 @@ router.post('/:chatId/read', checkConnection, route('POST /chats/:chatId/read', 
   const b = V.bodyOf(req);
   const messageId = V.messageId(b.messageId);
   const participant = b.participant === undefined || b.participant === '' ? '' : V.jid(b.participant, 'participant');
-  await getSock(req.connId).readMessages([{ remoteJid: jid, id: messageId, fromMe: false, participant }]);
+  safety.guard(req.connId);
+  await getSock(req.connId).explicit.readMessages([{ remoteJid: jid, id: messageId, fromMe: false, participant }]);
   res.json({ success: true });
 }));
 
 router.put('/:chatId/archive', checkConnection, route('PUT /chats/:chatId/archive', async (req, res) => {
   const jid = V.jid(req.params.chatId, 'chatId');
   const archive = V.bool(V.bodyOf(req).archive, 'archive', true);
+  safety.guard(req.connId);
   await getSock(req.connId).chatModify({ archive }, jid);
   res.json({ success: true, jid, archived: archive });
 }));
@@ -54,6 +60,7 @@ router.put('/:chatId/mute', checkConnection, route('PUT /chats/:chatId/mute', as
   const muteEndTime = mute
     ? V.int(b.muteEndTime, 'muteEndTime', { min: Date.now(), max: Date.now() + year, def: Date.now() + 8 * 60 * 60 * 1000 })
     : 0;
+  safety.guard(req.connId);
   await getSock(req.connId).chatModify({ mute: muteEndTime }, jid);
   res.json({ success: true, jid, muted: mute, muteEndTime });
 }));
@@ -61,12 +68,14 @@ router.put('/:chatId/mute', checkConnection, route('PUT /chats/:chatId/mute', as
 router.put('/:chatId/pin', checkConnection, route('PUT /chats/:chatId/pin', async (req, res) => {
   const jid = V.jid(req.params.chatId, 'chatId');
   const pin = V.bool(V.bodyOf(req).pin, 'pin', true);
+  safety.guard(req.connId);
   await getSock(req.connId).chatModify({ pin }, jid);
   res.json({ success: true, jid, pinned: pin });
 }));
 
 router.delete('/:chatId', checkConnection, route('DELETE /chats/:chatId', async (req, res) => {
   const jid = V.jid(req.params.chatId, 'chatId');
+  safety.guard(req.connId);
   await getSock(req.connId).chatModify({ delete: true }, jid);
   res.json({ success: true, jid, deleted: true });
 }));

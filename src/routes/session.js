@@ -75,4 +75,15 @@ sessionRouter.post('/logout', async (req, res) => {
   } catch (e) { fail(res, e, 'POST /session/logout'); }
 });
 
+// Reconnects a connection that stopped on purpose (for example because another
+// session of the same account replaced it). Refused after a logout or while
+// WhatsApp forbids the connection.
+sessionRouter.post('/reconnect', async (req, res) => {
+  try {
+    const { requestReconnect } = require('../connection');
+    requestReconnect(req.connId);
+    res.json({ success: true, message: 'Reconnecting.' });
+  } catch (e) { fail(res, e, 'POST /session/reconnect'); }
+});
+
 module.exports = { healthRouter, sessionRouter };

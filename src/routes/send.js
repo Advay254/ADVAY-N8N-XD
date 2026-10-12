@@ -1,14 +1,20 @@
 'use strict';
 
 // Mounted at /send (API key) and /sessions/:name/send (dashboard).
+//
+// Every outbound action goes through the safety engine (src/safety): it is
+// paced, counted against the connection's limits, and queued when it cannot go
+// out right now. A request waits up to about 25 seconds and then answers 202
+// with a queue id; the outcome arrives as a webhook event.
 const router = require('express').Router({ mergeParams: true });
-const { getSock }          = require('../connection');
 const { checkConnection }  = require('../middleware');
-const { waSendGate }       = require('../rateLimiter');
 const { getMessage }       = require('../store');
 const { uploadSingleFile, fetchUrlMedia } = require('../media');
 const { maxMediaBytes }    = require('../db/connections');
 const { route }            = require('../http');
+const safety               = require('../safety');
+const { dispatch, fingerprint } = require('../safety/dispatch');
+const { getSock }          = require('../connection');
 const V                    = require('../validate');
 
 function quoted(jid, id, connId) {
@@ -31,64 +37,83 @@ async function mediaBuffer(req, body) {
   return fetchUrlMedia(url, maxMediaBytes(req.connection));
 }
 
-router.post('/text', checkConnection, waSendGate, route('POST /send/text', async (req, res) => {
+// Refuses early (daily limit used up, paused, queue full, duplicate) before a
+// file is downloaded for nothing.
+const early = (req, to) => safety.precheck(req.connId, { action: 'message', to });
+
+router.post('/text', checkConnection, route('POST /send/text', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
   const text = V.text(b.text, 'text', { max: 20000 });
-  const result = await getSock(req.connId).sendMessage(to, { text }, quoted(to, optQuotedId(b), req.connId));
-  res.json({ success: true, messageId: result.key.id });
+  const qid = optQuotedId(b);
+  await dispatch(req, res, {
+    action: 'message', to, fingerprint: fingerprint('text', text), typingChars: text.length,
+    run: (sock) => sock.sendMessage(to, { text }, quoted(to, qid, req.connId)),
+  });
 }));
 
-router.post('/image', checkConnection, uploadSingleFile, waSendGate, route('POST /send/image', async (req, res) => {
+router.post('/image', checkConnection, uploadSingleFile, route('POST /send/image', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
   const caption = V.text(b.caption, 'caption', { max: 2048, required: false }) || '';
   const viewOnce = V.bool(b.viewOnce, 'viewOnce');
   const qid = optQuotedId(b);
+  early(req, to);
   const { buffer } = await mediaBuffer(req, b);
-  const result = await getSock(req.connId).sendMessage(to, { image: buffer, caption, viewOnce }, quoted(to, qid, req.connId));
-  res.json({ success: true, messageId: result.key.id });
+  await dispatch(req, res, {
+    action: 'message', to, fingerprint: fingerprint('image', caption, buffer),
+    run: (sock) => sock.sendMessage(to, { image: buffer, caption, viewOnce }, quoted(to, qid, req.connId)),
+  });
 }));
 
-router.post('/video', checkConnection, uploadSingleFile, waSendGate, route('POST /send/video', async (req, res) => {
+router.post('/video', checkConnection, uploadSingleFile, route('POST /send/video', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
   const caption = V.text(b.caption, 'caption', { max: 2048, required: false }) || '';
   const viewOnce = V.bool(b.viewOnce, 'viewOnce');
   const qid = optQuotedId(b);
+  early(req, to);
   const { buffer } = await mediaBuffer(req, b);
-  const result = await getSock(req.connId).sendMessage(to, { video: buffer, caption, viewOnce }, quoted(to, qid, req.connId));
-  res.json({ success: true, messageId: result.key.id });
+  await dispatch(req, res, {
+    action: 'message', to, fingerprint: fingerprint('video', caption, buffer),
+    run: (sock) => sock.sendMessage(to, { video: buffer, caption, viewOnce }, quoted(to, qid, req.connId)),
+  });
 }));
 
-router.post('/audio', checkConnection, uploadSingleFile, waSendGate, route('POST /send/audio', async (req, res) => {
+router.post('/audio', checkConnection, uploadSingleFile, route('POST /send/audio', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
   const ptt = V.bool(b.ptt, 'ptt');
   const qid = optQuotedId(b);
+  early(req, to);
   const { buffer, mimetype } = await mediaBuffer(req, b);
-  const result = await getSock(req.connId).sendMessage(to, { audio: buffer, mimetype: mimetype || 'audio/mp4', ptt }, quoted(to, qid, req.connId));
-  res.json({ success: true, messageId: result.key.id });
+  await dispatch(req, res, {
+    action: 'message', to, fingerprint: fingerprint('audio', buffer),
+    run: (sock) => sock.sendMessage(to, { audio: buffer, mimetype: mimetype || 'audio/mp4', ptt }, quoted(to, qid, req.connId)),
+  });
 }));
 
-router.post('/document', checkConnection, uploadSingleFile, waSendGate, route('POST /send/document', async (req, res) => {
+router.post('/document', checkConnection, uploadSingleFile, route('POST /send/document', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
   const caption = V.text(b.caption, 'caption', { max: 2048, required: false }) || '';
   const requestedMime = V.mimetype(b.mimetype);
   const qid = optQuotedId(b);
+  early(req, to);
   const media = await mediaBuffer(req, b);
   const fileName = V.fileName(b.filename || media.name, 'filename');
-  const result = await getSock(req.connId).sendMessage(to, {
-    document: media.buffer,
-    fileName,
-    mimetype: media.mimetype || requestedMime || 'application/octet-stream',
-    caption,
-  }, quoted(to, qid, req.connId));
-  res.json({ success: true, messageId: result.key.id });
+  await dispatch(req, res, {
+    action: 'message', to, fingerprint: fingerprint('document', caption, fileName, media.buffer),
+    run: (sock) => sock.sendMessage(to, {
+      document: media.buffer,
+      fileName,
+      mimetype: media.mimetype || requestedMime || 'application/octet-stream',
+      caption,
+    }, quoted(to, qid, req.connId)),
+  });
 }));
 
-router.post('/reaction', checkConnection, waSendGate, route('POST /send/reaction', async (req, res) => {
+router.post('/reaction', checkConnection, route('POST /send/reaction', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
   const messageId = V.messageId(b.messageId);
@@ -96,24 +121,29 @@ router.post('/reaction', checkConnection, waSendGate, route('POST /send/reaction
   const emoji = V.emoji(b.emoji, 'emoji', { allowEmpty: true });
   const stored = getMessage(to, messageId, req.connId);
   const msgKey = stored?.key || { remoteJid: to, id: messageId, fromMe: false };
-  const result = await getSock(req.connId).sendMessage(to, { react: { text: emoji, key: msgKey } });
-  res.json({ success: true, messageId: result.key.id });
+  await dispatch(req, res, {
+    action: 'reaction', to,
+    run: (sock) => sock.sendMessage(to, { react: { text: emoji, key: msgKey } }),
+  });
 }));
 
-router.post('/location', checkConnection, waSendGate, route('POST /send/location', async (req, res) => {
+router.post('/location', checkConnection, route('POST /send/location', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
   const latitude  = V.float(b.latitude,  'latitude',  { min: -90,  max: 90 });
   const longitude = V.float(b.longitude, 'longitude', { min: -180, max: 180 });
   const name    = V.line(b.name,    'name',    { max: 256, required: false }) || '';
   const address = V.line(b.address, 'address', { max: 512, required: false }) || '';
-  const result = await getSock(req.connId).sendMessage(to,
-    { location: { degreesLatitude: latitude, degreesLongitude: longitude, name, address } },
-    quoted(to, optQuotedId(b), req.connId));
-  res.json({ success: true, messageId: result.key.id });
+  const qid = optQuotedId(b);
+  await dispatch(req, res, {
+    action: 'message', to, fingerprint: fingerprint('location', latitude, longitude, name, address),
+    run: (sock) => sock.sendMessage(to,
+      { location: { degreesLatitude: latitude, degreesLongitude: longitude, name, address } },
+      quoted(to, qid, req.connId)),
+  });
 }));
 
-router.post('/contact', checkConnection, waSendGate, route('POST /send/contact', async (req, res) => {
+router.post('/contact', checkConnection, route('POST /send/contact', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
   const displayName = V.line(b.contactName, 'contactName', { max: 100 });
@@ -122,29 +152,38 @@ router.post('/contact', checkConnection, waSendGate, route('POST /send/contact',
   // characters and escaped, so it cannot end a field or inject a new one.
   const fn = V.vcardValue(displayName, 'contactName');
   const vcard = ['BEGIN:VCARD', 'VERSION:3.0', `FN:${fn}`, `TEL;type=CELL;type=VOICE;waid=${phone}:+${phone}`, 'END:VCARD'].join('\n');
-  const result = await getSock(req.connId).sendMessage(to,
-    { contacts: { displayName, contacts: [{ vcard }] } },
-    quoted(to, optQuotedId(b), req.connId));
-  res.json({ success: true, messageId: result.key.id });
+  const qid = optQuotedId(b);
+  await dispatch(req, res, {
+    action: 'message', to, fingerprint: fingerprint('contact', displayName, phone),
+    run: (sock) => sock.sendMessage(to,
+      { contacts: { displayName, contacts: [{ vcard }] } },
+      quoted(to, qid, req.connId)),
+  });
 }));
 
-router.post('/poll', checkConnection, waSendGate, route('POST /send/poll', async (req, res) => {
+router.post('/poll', checkConnection, route('POST /send/poll', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
   const question = V.line(b.question, 'question', { max: 255 });
   const options = V.array(b.options, 'options', { min: 2, max: 12, item: (v, n) => V.line(v, n, { max: 100 }) });
   const multiSelect = V.bool(b.multiSelect, 'multiSelect');
-  const result = await getSock(req.connId).sendMessage(to, { poll: { name: question, values: options, selectableCount: multiSelect ? options.length : 1 } });
-  res.json({ success: true, messageId: result.key.id });
+  // Polls count as messages.
+  await dispatch(req, res, {
+    action: 'message', to, fingerprint: fingerprint('poll', question, ...options),
+    run: (sock) => sock.sendMessage(to, { poll: { name: question, values: options, selectableCount: multiSelect ? options.length : 1 } }),
+  });
 }));
 
+// Typing and read receipts are only ever sent because a caller asked for them
+// here. They are not counted as messages, but a protected pause still blocks them.
 router.post('/typing', checkConnection, route('POST /send/typing', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
   const ms = V.int(b.duration, 'duration', { min: 100, max: 10_000, def: 3000 });
   const connId = req.connId;
-  await getSock(connId).sendPresenceUpdate('composing', to);
-  setTimeout(() => { try { getSock(connId)?.sendPresenceUpdate('paused', to); } catch { /* socket gone */ } }, ms);
+  safety.guard(connId);
+  await getSock(connId).explicit.sendPresenceUpdate('composing', to);
+  setTimeout(() => { try { getSock(connId)?.explicit.sendPresenceUpdate('paused', to); } catch { /* socket gone */ } }, ms);
   res.json({ success: true, duration: ms });
 }));
 
@@ -153,7 +192,8 @@ router.post('/read', checkConnection, route('POST /send/read', async (req, res) 
   const chatId = V.jid(b.chatId, 'chatId');
   const messageId = V.messageId(b.messageId);
   const participant = b.participant === undefined || b.participant === '' ? '' : V.jid(b.participant, 'participant');
-  await getSock(req.connId).readMessages([{ remoteJid: chatId, id: messageId, fromMe: false, participant }]);
+  safety.guard(req.connId);
+  await getSock(req.connId).explicit.readMessages([{ remoteJid: chatId, id: messageId, fromMe: false, participant }]);
   res.json({ success: true });
 }));
 
