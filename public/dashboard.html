@@ -4,6 +4,7 @@
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
 <title>Dashboard — ADVIX-MD</title>
+<meta name="advix-base" content="__ADMIN_BASE__"/>
 <link rel="stylesheet" href="/assets/css/theme.css"/>
 <style>
   body{ display:flex; flex-direction:column; min-height:100vh; }
@@ -160,7 +161,7 @@
     <a href="#status" data-tab="status"><i data-icon="camera"></i>Status</a>
     <a href="#docs" data-tab="docs"><i data-icon="book"></i>Documentation</a>
     <a href="#settings" data-tab="settings"><i data-icon="settings"></i>Settings</a>
-    <div class="sidebar-foot mono" style="font-size:11px;color:var(--mute-2);padding:0 12px;">Owner-only session · 12h auto-expiry</div>
+    <div class="sidebar-foot mono" style="font-size:11px;color:var(--mute-2);padding:0 12px;">Owner-only session · 6h auto-expiry</div>
   </aside>
 
   <main class="content">
@@ -245,6 +246,10 @@
           <div class="k" style="font-size:13px;color:var(--mute);font-weight:600;margin-bottom:4px;">Events sent to the webhook</div>
           <div id="connSettingsEvents"></div>
           <div class="check-row" style="margin-top:10px;"><input type="checkbox" id="connSettingsMedia"/><label for="connSettingsMedia">Download inbound media and include a link in the webhook</label></div>
+          <div class="field" style="margin-top:14px;">
+            <label for="connSettingsMaxMb">Maximum file size (MB, up to <span id="connSettingsMaxCeil">50</span>)</label>
+            <div class="input-wrap"><input type="number" id="connSettingsMaxMb" min="1" max="50" step="1" inputmode="numeric"/></div>
+          </div>
           <button class="btn btn-privilege" id="connSettingsSaveBtn" style="margin-top:16px;">Save settings</button>
         </div>
       </div>
@@ -412,7 +417,7 @@
       </div>
       <div class="card pane" style="margin-top:16px;">
         <h3 style="font-size:14px;margin-bottom:12px;">Dashboard login</h3>
-        <p style="font-size:13px;margin-bottom:14px;">This admin login expires automatically after 12 hours, or immediately on logout.</p>
+        <p style="font-size:13px;margin-bottom:14px;">This admin login expires automatically 6 hours after you sign in, or immediately on logout.</p>
         <button class="btn btn-danger" id="settingsLogoutBtn"><i data-icon="logout"></i>Log out of dashboard</button>
       </div>
     </section>

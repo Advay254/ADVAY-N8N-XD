@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
-<title>Admin Login — ADVIX-MD</title>
+<title>Sign in</title>
+<meta name="advix-base" content="__ADMIN_BASE__"/>
 <link rel="stylesheet" href="/assets/css/theme.css"/>
 <style>
   body{ display:flex; align-items:center; justify-content:center; min-height:100vh; padding:24px 16px; }
@@ -30,12 +31,10 @@
 </head>
 <body>
 <div class="wrap">
-  <a href="/" class="back"><i data-icon="chevronLeft"></i>Back to home</a>
-
   <div class="card">
     <div class="lock-badge"><i data-icon="lock"></i></div>
     <h1>Admin login</h1>
-    <p class="sub">This area controls the live WhatsApp session. Owner access only.</p>
+    <p class="sub">Owner access only.</p>
 
     <form id="loginForm">
       <div class="field">
@@ -68,53 +67,6 @@
 </div>
 
 <script src="/assets/js/icons.js"></script>
-<script>
-  const form = document.getElementById('loginForm');
-  const errAlert = document.getElementById('errAlert');
-  const errText = document.getElementById('errText');
-  const submitBtn = document.getElementById('submitBtn');
-  const submitLbl = document.getElementById('submitLbl');
-  const spinner = document.getElementById('spinner');
-  const pwToggle = document.getElementById('pwToggle');
-  const pwInput = document.getElementById('password');
-
-  pwToggle.addEventListener('click', ()=>{
-    const showing = pwInput.type === 'text';
-    pwInput.type = showing ? 'password' : 'text';
-    pwToggle.innerHTML = '';
-    pwToggle.setAttribute('data-icon', showing ? 'eye' : 'eyeOff');
-    pwToggle.__hydrated = false;
-    advixHydrateIcons(pwToggle.parentElement);
-  });
-
-  form.addEventListener('submit', async (e)=>{
-    e.preventDefault();
-    errAlert.classList.remove('show');
-    submitBtn.disabled = true; spinner.classList.add('show'); submitLbl.textContent = 'Signing in…';
-
-    try{
-      const r = await fetch('/auth/login', {
-        method:'POST',
-        headers:{ 'Content-Type':'application/json' },
-        body: JSON.stringify({
-          username: document.getElementById('username').value.trim(),
-          password: pwInput.value,
-        }),
-      });
-      const d = await r.json();
-      if(!d.success){
-        errText.textContent = d.error || 'Login failed.';
-        errAlert.classList.add('show');
-        return;
-      }
-      window.location.href = '/dashboard';
-    }catch{
-      errText.textContent = 'Network error — could not reach the server.';
-      errAlert.classList.add('show');
-    }finally{
-      submitBtn.disabled = false; spinner.classList.remove('show'); submitLbl.textContent = 'Sign in';
-    }
-  });
-</script>
+<script src="/assets/js/login.js"></script>
 </body>
 </html>
