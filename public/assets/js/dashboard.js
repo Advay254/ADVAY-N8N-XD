@@ -1,12 +1,28 @@
 'use strict';
 /* ADVIX-MD — dashboard behavior. No framework, no build step. */
 
+// Path the login page and dashboard live under (ADMIN_PATH, or empty).
+const BASE = (document.querySelector('meta[name="advix-base"]') || {}).content || '';
+
+// The session ended (6 hours after sign-in, or signed out elsewhere): go to the
+// login page, which shows a short message.
+let leaving = false;
+function sessionEnded() {
+  if (leaving) return;
+  leaving = true;
+  window.location.href = `${BASE}/login?reason=expired`;
+}
+
 // ── fetch helper (cookie auth is automatic, same-origin) ──────────────
+// Every request carries the custom header the server requires on
+// state-changing admin requests.
 async function api(path, opts) {
-  const res = await fetch(path, Object.assign({ credentials: 'same-origin' }, opts || {}));
+  const o = opts || {};
+  const headers = Object.assign({ 'X-ADVIX-Admin': '1' }, o.headers || {});
+  const res = await fetch(path, Object.assign({ credentials: 'same-origin' }, o, { headers }));
   let data = null;
   try { data = await res.json(); } catch { /* non-JSON response */ }
-  if (res.status === 401) { window.location.href = '/login'; throw new Error('Session expired'); }
+  if (res.status === 401) { sessionEnded(); throw new Error('Session ended'); }
   return data || { success: false, error: `HTTP ${res.status}` };
 }
 async function apiPost(path, body) {
@@ -18,6 +34,23 @@ async function apiPut(path, body) {
 async function apiDelete(path) {
   return api(path, { method: 'DELETE' });
 }
+
+// The login lasts exactly 6 hours from sign-in. Send the person to the login
+// page the moment it ends, instead of leaving broken screens.
+(async function watchSession() {
+  try {
+    const d = await (await fetch(`${BASE}/auth/status`, { credentials: 'same-origin' })).json();
+    if (!d.authenticated) return sessionEnded();
+    const ms = d.expiresAt - Date.now();
+    if (ms > 0) setTimeout(sessionEnded, Math.min(ms, 2 ** 31 - 1));
+  } catch { /* the API calls will notice */ }
+})();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    fetch(`${BASE}/auth/status`, { credentials: 'same-origin' }).then(r => r.json())
+      .then(d => { if (!d.authenticated) sessionEnded(); }).catch(() => {});
+  }
+});
 
 // ── button loading state (click feedback for every async action) ─────
 async function withLoading(btn, run, loadingLabel) {
@@ -59,8 +92,8 @@ document.querySelectorAll('[data-tab-link]').forEach(el => {
 // ── logout ──────────────────────────────────────────────────────────
 async function doLogout(btn) {
   await withLoading(btn, async () => {
-    await apiPost('/auth/logout', {});
-    window.location.href = '/';
+    await apiPost(`${BASE}/auth/logout`, {});
+    window.location.href = `${BASE}/login`;
   }, null);
 }
 document.getElementById('logoutBtn').addEventListener('click', (e) => doLogout(e.currentTarget));
@@ -72,7 +105,7 @@ document.getElementById('settingsLogoutBtn').addEventListener('click', (e) => do
 // chosen in the top bar.
 let conns = [];
 let currentConn = null;
-let connMeta = { maxConnections: 3, eventTypes: [], noisyEvents: [], database: null };
+let connMeta = { maxConnections: 3, eventTypes: [], noisyEvents: [], database: null, limits: { maxMediaMbCeiling: 50, maxMediaMbDefault: 20 } };
 
 function scoped(path) {
   return currentConn ? `/sessions/${encodeURIComponent(currentConn)}${path}` : null;
@@ -109,7 +142,8 @@ async function refreshConnections() {
   const d = await api('/sessions');
   if (d.success) {
     conns = d.connections || [];
-    connMeta = { maxConnections: d.maxConnections, eventTypes: d.eventTypes || [], noisyEvents: d.noisyEvents || [], database: d.database };
+    connMeta = { maxConnections: d.maxConnections, eventTypes: d.eventTypes || [], noisyEvents: d.noisyEvents || [], database: d.database,
+      limits: d.limits || connMeta.limits };
     renderConnSelect();
   }
   return d;
@@ -324,6 +358,11 @@ function openSettings(name) {
   document.getElementById('connSettingsName').textContent = name;
   document.getElementById('connSettingsWebhook').value = c.webhookUrl || '';
   document.getElementById('connSettingsMedia').checked = !!c.settings.downloadMedia;
+  const ceil = connMeta.limits.maxMediaMbCeiling;
+  const mb = document.getElementById('connSettingsMaxMb');
+  mb.max = ceil;
+  mb.value = c.settings.maxMediaMb || connMeta.limits.maxMediaMbDefault;
+  document.getElementById('connSettingsMaxCeil').textContent = ceil;
   document.getElementById('connSettingsEvents').innerHTML = connMeta.eventTypes.map(ev => {
     const noisy = connMeta.noisyEvents.includes(ev) ? ' <span class="tag">(noisy)</span>' : '';
     return `<label class="check-row"><input type="checkbox" data-ev="${escapeHtml(ev)}"${c.settings.events.includes(ev) ? ' checked' : ''}/><span class="mono" style="font-size:12.5px;">${escapeHtml(ev)}</span>${noisy}</label>`;
@@ -335,7 +374,11 @@ document.getElementById('connSettingsSaveBtn').addEventListener('click', (e) => 
   const events = Array.from(document.querySelectorAll('#connSettingsEvents [data-ev]:checked')).map(el => el.getAttribute('data-ev'));
   const d = await apiPut(`/sessions/${encodeURIComponent(settingsConn)}`, {
     webhookUrl: document.getElementById('connSettingsWebhook').value.trim(),
-    settings: { events, downloadMedia: document.getElementById('connSettingsMedia').checked },
+    settings: {
+      events,
+      downloadMedia: document.getElementById('connSettingsMedia').checked,
+      maxMediaMb: Number(document.getElementById('connSettingsMaxMb').value),
+    },
   });
   advixToast(d.success ? 'Settings saved.' : (d.error || 'Failed.'), d.success ? 'ok' : 'err');
   if (d.success) { showSessionsList(); loadSessions(); }
@@ -400,9 +443,9 @@ function renderChats(chats) {
   if (!chats || !chats.length) { root.innerHTML = '<div class="list-empty">No chats found yet.</div>'; return; }
   root.innerHTML = chats.map(c => {
     const name = c.name || c.jid || c.id || 'Unknown';
-    const unread = c.unreadCount ? `<span class="badge badge-signal">${c.unreadCount}</span>` : '';
+    const unread = Number(c.unreadCount) > 0 ? `<span class="badge badge-signal">${escapeHtml(Number(c.unreadCount))}</span>` : '';
     return `<div class="list-item">
-      <div class="avatar">${initials(name)}</div>
+      <div class="avatar">${escapeHtml(initials(name))}</div>
       <div class="meta"><div class="name">${escapeHtml(name)}</div><div class="sub">${escapeHtml(c.jid || c.id || '')}</div></div>
       ${unread}
     </div>`;
@@ -432,7 +475,7 @@ function renderContacts(contacts) {
   root.innerHTML = contacts.map(c => {
     const name = c.name || c.notify || c.jid || c.id || 'Unknown';
     return `<div class="list-item">
-      <div class="avatar">${initials(name)}</div>
+      <div class="avatar">${escapeHtml(initials(name))}</div>
       <div class="meta"><div class="name">${escapeHtml(name)}</div><div class="sub">${escapeHtml(c.jid || c.id || '')}</div></div>
     </div>`;
   }).join('');
