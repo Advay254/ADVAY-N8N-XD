@@ -1,0 +1,131 @@
+'use strict';
+
+// Ban protection constants. EVERY number the safety engine uses lives in this
+// file, so the limits can be read, reviewed and documented in one place.
+//
+// These are HARD ceilings in code. They cannot be raised through an
+// environment variable or the dashboard. A connection may only LOWER its
+// limits (the per-connection "limitScale" setting, 0.1 to 1).
+//
+// The values are tuned for automation: replying to people who message the
+// number is low risk and allowed in volume. The limits only bite on the
+// patterns that actually get numbers restricted: sudden volume from a new
+// number, mass cold messaging, bursts, the same text to many strangers, and
+// bulk lookups or group actions.
+
+const HOUR = 3_600_000;
+const DAY  = 24 * HOUR;
+
+// ── Warm-up by connection age ─────────────────────────────────────────
+// Age is measured from the moment the connection was first linked. Day 1 is
+// the first 24 hours. After day 21 the ceiling applies for good.
+const WARMUP_SCHEDULE = Object.freeze([
+  Object.freeze({ fromDay: 1,  toDay: 3,    messagesPerDay: 200,  firstContactPerDay: 10  }),
+  Object.freeze({ fromDay: 4,  toDay: 7,    messagesPerDay: 400,  firstContactPerDay: 20  }),
+  Object.freeze({ fromDay: 8,  toDay: 14,   messagesPerDay: 700,  firstContactPerDay: 40  }),
+  Object.freeze({ fromDay: 15, toDay: 21,   messagesPerDay: 1000, firstContactPerDay: 60  }),
+  Object.freeze({ fromDay: 22, toDay: null, messagesPerDay: 1500, firstContactPerDay: 100 }), // ceiling
+]);
+
+// ── Ceilings (reached after day 21) ───────────────────────────────────
+// Earlier ages scale every limit below by (messagesPerDay / 1500), but never
+// below FLOOR_FRACTION of the ceiling value.
+const CEILINGS = Object.freeze({
+  messagesPerDay:          1500,
+  firstContactPerDay:      100,
+  messagesPerMinute:       12,
+  messagesPerHourFraction: 1 / 8,   // per hour = about one eighth of the daily limit
+  numberChecksPerHour:     60,
+  lookupsPerDay:           100,     // profile picture, about, group list, group info
+  reactionsPerDay:         400,     // polls count as messages, not reactions
+  statusPostsPerDay:       10,
+  statusViewsPerDay:       500,
+  statusInteractionsPerDay: 150,    // status likes, reactions and replies together
+  groupsCreatedPerDay:     3,
+  participantsAddedPerDay: 60,
+  participantsRemovedPerDay: 60,
+  queueLength:             200,     // waiting items per connection
+});
+const FLOOR_FRACTION = 0.5;
+
+// ── Human-like timing (milliseconds) ──────────────────────────────────
+const GAPS = Object.freeze({
+  reply:        Object.freeze([1_500, 5_000]),    // recipient messaged in the last 24 hours
+  known:        Object.freeze([3_000, 10_000]),   // they messaged before, but not in the last 24 hours
+  firstContact: Object.freeze([8_000, 25_000]),   // never messaged this connection
+  light:        Object.freeze([1_000, 3_000]),    // reactions, status views and interactions
+  group:        Object.freeze([3_000, 8_000]),    // group creation and participant changes
+  statusPost:   Object.freeze([3_000, 8_000]),
+  lookup:       Object.freeze([400, 1_200]),      // existence checks and profile lookups
+});
+const TYPING = Object.freeze({
+  msPerCharMin: 28,
+  msPerCharMax: 62,
+  minMs: 900,
+  maxMs: 9_000,
+});
+const REPLY_WINDOW_MS = DAY;          // "messaged recently"
+
+// ── Duplicate and bulk rules ──────────────────────────────────────────
+const DUPLICATE_WINDOW_MS     = 60_000;   // exact same message to the same recipient
+const BULK_WINDOW_MS          = HOUR;     // same body to many first contact recipients
+const BULK_MAX_RECIPIENTS     = 5;        // more than this within the window is stopped
+
+// ── Waiting and queueing ──────────────────────────────────────────────
+const HTTP_MAX_WAIT_MS   = 25_000;        // how long a send request waits before answering 202
+const QUEUE_ITEM_TTL_MS  = 30 * 60_000;   // a queued item older than this is failed
+const NOT_CONNECTED_RETRY_MS = 5_000;
+const EXISTS_CACHE_MS    = 5 * DAY;       // registered numbers are cached for days
+const EXISTS_NEGATIVE_CACHE_MS = 6 * HOUR; // numbers that were not registered are re-checked sooner
+const EXISTS_CACHE_MAX   = 5_000;
+const GROUPS_CACHE_MS    = 5 * 60_000;
+
+// ── Health signals ────────────────────────────────────────────────────
+const HEALTH = Object.freeze({
+  outcomeWindow:        50,         // last N sends are examined
+  outcomeMaxAgeMs:      2 * HOUR,   // older outcomes are ignored
+  minSamples:           20,         // failure rate needs at least this many sends
+  failureRateCaution:   0.15,       // slow down above this
+  failureRatePause:     0.40,       // protected pause above this
+  consecutiveCaution:   5,          // repeated rejected sends in a row: slow down
+  consecutivePause:     10,         // ... and pause
+  disconnectWindowMs:   10 * 60_000,
+  disconnectsCaution:   3,
+  disconnectsPause:     6,
+  replyRatioMinFirstContacts: 20,   // only judged once this many first contacts were made today
+  replyRatioCaution:    0.03,       // replies per first contact
+  slowFactorCaution:    2,          // delays are multiplied by this under caution
+  slowFactorMax:        4,
+  pauseHoursFailures:   3,
+  pauseHoursDisconnects: 3,
+  pauseHoursForbidden:  24,
+});
+
+// ── Reconnecting ──────────────────────────────────────────────────────
+const RECONNECT = Object.freeze({
+  baseMs:     5_000,
+  maxMs:      300_000,
+  jitter:     0.3,                  // +/- 30 percent
+  bootGapMs:  Object.freeze([20_000, 60_000]),  // stagger between connections after a boot
+});
+
+// ── In-memory bounds ──────────────────────────────────────────────────
+const BOUNDS = Object.freeze({
+  inboundJids:      5_000,   // remembered senders per connection (persisted)
+  firstContactTargets: 2_000,
+  statuses:         200,
+  activity:         300,
+  statusAudience:   1_000,   // contacts a status post is addressed to
+});
+
+const PERSIST_EVERY_MS = 60_000;
+
+module.exports = Object.freeze({
+  HOUR, DAY,
+  WARMUP_SCHEDULE, CEILINGS, FLOOR_FRACTION,
+  GAPS, TYPING, REPLY_WINDOW_MS,
+  DUPLICATE_WINDOW_MS, BULK_WINDOW_MS, BULK_MAX_RECIPIENTS,
+  HTTP_MAX_WAIT_MS, QUEUE_ITEM_TTL_MS, NOT_CONNECTED_RETRY_MS,
+  EXISTS_CACHE_MS, EXISTS_NEGATIVE_CACHE_MS, EXISTS_CACHE_MAX, GROUPS_CACHE_MS,
+  HEALTH, RECONNECT, BOUNDS, PERSIST_EVERY_MS,
+});
