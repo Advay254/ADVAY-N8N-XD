@@ -36,7 +36,7 @@ if (setting.ADMIN_PATH_ADJUSTED) log.warn('ADMIN_PATH contained "." or ".." segm
 
 const db  = require('./src/db/pool');
 const { stopAll, startSupervisor } = require('./src/connection');
-const { securityHeaders, csrfGuard, rootPage } = require('./src/security');
+const { securityHeaders, csrfGuard } = require('./src/security');
 const { serveMedia } = require('./src/media');
 
 const BASE = setting.ADMIN_BASE;
@@ -73,7 +73,7 @@ function buildApp() {
   app.use(csrfGuard);
 
   // ── Public ───────────────────────────────────────────────────────
-  app.get('/', rootPage);
+  app.use('/', require('./src/routes/landing'));      // public landing page and its three asset files
   const { healthRouter, sessionRouter } = require('./src/routes/session');
   app.use('/', healthRouter);                         // GET /health
   app.get('/media/:name', serveMedia);                // signed, expiring links only
@@ -97,6 +97,7 @@ function buildApp() {
   const contactsRouter = require('./src/routes/contacts');
   const groupsRouter   = require('./src/routes/groups');
   const statusRouter   = require('./src/routes/status');
+  const safetyRouter   = require('./src/routes/safety');
 
   // Management of the connections themselves (admin login only). Mounted
   // before the mirrors; it only answers its own few paths and passes the rest on.
@@ -109,6 +110,8 @@ function buildApp() {
     ['contacts', contactsRouter],
     ['groups',  groupsRouter],
     ['status',  statusRouter],
+    ['safety',  safetyRouter],
+    ['activity', safetyRouter.activityRouter],
   ];
   for (const [name, router] of scoped) {
     app.use(`/${name}`,                connectionAuth, apiRateLimit, router);

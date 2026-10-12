@@ -1,126 +1,57 @@
-<div align="center">
+# ADVIX-MD
 
-# ⚡ ADVIX-MD
+A self-hosted WhatsApp to HTTP gateway built on Node, Express and Baileys. Every WhatsApp number is a separate connection with its own API key, webhook URL, signing secret and settings, all managed from a dashboard. Inbound events become signed webhook calls; outbound actions are plain HTTP requests. Built for n8n, works with anything that speaks HTTP.
 
-<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=22&duration=2800&pause=900&color=25D366&center=true&vCenter=true&width=750&lines=WhatsApp+%E2%86%94+n8n+HTTP+Gateway;Built+on+Baileys+%7C+Express+%7C+Node.js;Multi-Account+%7C+Database-Backed;Deploy+Once%2C+Automate+Forever" alt="WhatsApp to n8n HTTP Gateway" />
+Version 1.2.0 adds ban protection (a per-connection safety engine with warm-up limits, human-like pacing and a queue), a more reliable webhook delivery queue, and fixes for status handling and offline messages.
 
-<br/>
-
-<img src="https://capsule-render.vercel.app/api?type=venom&height=150&text=Many%20Numbers.%20One%20Gateway.%20Total%20Automation.&fontSize=26&color=0:0f2f1f,100:128C7E&fontColor=ffffff&stroke=25D366" width="100%" alt="" />
-
-<br/>
-
-[![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)](https://nodejs.org)
-[![Express](https://img.shields.io/badge/Express-REST%20API-000000?style=for-the-badge&logo=express&logoColor=white)](https://expressjs.com)
-[![WhatsApp](https://img.shields.io/badge/Baileys-WhatsApp%20Socket-25D366?style=for-the-badge&logo=whatsapp&logoColor=white)](https://github.com/WhiskeySockets/Baileys)
-[![n8n](https://img.shields.io/badge/n8n-Automation-EA4B71?style=for-the-badge&logo=n8n&logoColor=white)](https://n8n.io)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Required-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org)
-[![Render](https://img.shields.io/badge/Render-Deploy%20Ready-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://render.com)
-
-<br/>
-
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Advay254/ADVAY-N8N-XD)
-&nbsp;
-[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-support%20this%20project-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/advay254)
-
-</div>
+Contents: [Deploy on Render](#deploy-on-render) | [Database](#database-setup) | [Environment variables](#environment-variables) | [Add a connection](#add-and-link-a-connection) | [Authentication](#authentication) | [Ban protection](#ban-protection) | [API reference](#api-reference) | [Webhooks](#webhooks) | [Phone number format](#phone-number-format)
 
 ---
 
-## 🎯 What this is
+## Deploy on Render
 
-> A lean, self-hosted **WhatsApp ↔ n8n HTTP gateway** built directly on Baileys.
-> No paid APIs, no third-party middleman services — just your own number,
-> your own server, and a REST + webhook interface n8n can drive entirely.
-
-Up to `MAX_CONNECTIONS` WhatsApp numbers (default 3), each a separate **connection** with its own API key, webhook URL, signing secret and settings, all managed from the dashboard. Every inbound event becomes a signed webhook call.
-Every outbound action is a plain HTTP request. That's the whole contract.
-
----
-
-## 🧠 How it works
-
-```mermaid
-graph LR
-    A[WhatsApp] -->|Baileys socket| B(ADVIX-MD)
-    B -->|POST webhook| C[n8n Webhook Trigger]
-    C -->|HTTP Request| B
-    B -->|Baileys socket| A
-```
-
-- **Inbound** — every WhatsApp event (`message.received`, `message.status`, `status.received`, calls, presence, group updates...) fires a signed `POST` to that connection's webhook URL as structured JSON.
-- **Outbound** — n8n calls the REST API to send messages, react, manage groups, post stories, and more.
-
----
-
-## ✨ Feature highlights
-
-<div align="center">
-
-| 💬 Full message types | 🔔 Real delivery tracking | 📖 Stories (Status) | 🔐 Link survives redeploys |
-|:---:|:---:|:---:|:---:|
-| Text, image, video, audio (incl. voice notes), documents, location, contacts, polls, reactions, view-once media | `sent` → `delivered` → `read` → `played`, pushed live via webhook — not just "accepted" | View, like, react, reply, and post your own | Credentials are encrypted and stored in Postgres, so a link survives restarts and redeploys |
-
-</div>
-
-<details open>
-<summary><b>📦 Everything the API can do</b></summary>
-<br>
-
-- **Send** — text, image, video, audio/voice notes, documents, reactions, locations, contact cards, polls, typing indicators, read receipts
-- **View-once media** — `viewOnce` flag on image/video sends for disappearing media
-- **Chats** — list, fetch, mute, pin, archive, delete
-- **Contacts** — list, fetch, profile picture, About text, block/unblock
-- **Groups** — create, rename, describe, add/remove/promote/demote, invite links, settings, leave
-- **Status (Stories)** — post text/image/video, view, like, react, reply
-- **Connection** — health check, live connection info, unlink
-
-</details>
-
----
-
-## Deploy on Render (step by step)
-
-1. **Create a Postgres database** (Supabase or Aiven free tier both work; see [Database setup](#database-setup)) and copy its connection string.
-2. **Push this repository to GitHub**, then in Render choose **New > Web Service** and select it.
-3. Set **Build command** `npm install`, **Start command** `node index.js`, and **Health check path** `/health`.
-4. Add the environment variables from the table below under **Environment**. At minimum: `DATABASE_URL`, `ENCRYPTION_KEY`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `BASE_URL`.
-5. Deploy. The service starts listening immediately and connects to the database in the background, so the deploy goes green even if the database is slow. If the database cannot be reached, `GET /health` still returns 200 and shows the exact state, and the dashboard shows a red banner with the reason.
-6. Open `<BASE_URL>/dashboard` (or `<BASE_URL>/<ADMIN_PATH>/dashboard` if you set [`ADMIN_PATH`](#admin-login-and-optional-admin_path)), sign in, and [add your first connection](#add-and-link-your-first-connection).
+1. Create a Postgres database (Supabase or Aiven free tier both work, see [Database setup](#database-setup)) and copy its connection string.
+2. Push this repository to GitHub. In Render choose New, Web Service, and select it.
+3. Set Build command `npm install`, Start command `node index.js`, and Health check path `/health`.
+4. Under Environment add the variables from the [table below](#environment-variables). At minimum: `DATABASE_URL`, `ENCRYPTION_KEY`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `BASE_URL`.
+5. Deploy. The service starts listening immediately and connects to the database in the background, so the deploy goes green even if the database is slow. If the database cannot be reached, `GET /health` still returns 200 and shows the exact state, and the dashboard shows a banner with the reason.
+6. Open `<BASE_URL>/dashboard` (or `<BASE_URL>/<ADMIN_PATH>/dashboard` if you set `ADMIN_PATH`), sign in, and [add your first connection](#add-and-link-a-connection).
 
 No persistent disk is needed. Everything that must survive a redeploy lives in Postgres.
 
-> **Redeploys.** Render runs the old and new instance side by side for a short while. Each connection has a lease in the database, and only the instance holding it runs that WhatsApp socket, so the two never fight over an account. On shutdown the old instance closes sockets without logging out and releases its leases, and the new one takes over within seconds.
+**Redeploys.** Render runs the old and new instance side by side for a short while. Each connection has a lease in the database, and only the instance holding it runs that WhatsApp socket, so the two never fight over an account. On shutdown the old instance closes sockets without logging out, saves the safety counters and releases its leases. The new instance reconnects every linked connection by itself, with its existing credentials and no re-pairing. To avoid looking like a mass reconnect from one address, the first connection reconnects at once and the others follow with random 20 to 60 second gaps.
+
+The public root path `/` serves the landing page. It does not link to the login page or the dashboard.
 
 ---
 
 ## Database setup
 
-The tables (`gw_` prefix) are created automatically on boot inside one transaction guarded by a Postgres advisory lock. There is no SQL to run by hand. Old `wa_` tables from earlier versions are ignored.
+The tables (`gw_` prefix) are created automatically on boot inside one transaction guarded by a Postgres advisory lock. There is no SQL to run by hand. Every change in a new version is additive (new tables and columns only). Version 1.2.0 adds the table `gw_safety_state`.
 
-**TLS** is controlled only by `DATABASE_SSL`. Any `sslmode=` in the connection string is removed, because it would silently override the setting.
+TLS is controlled only by `DATABASE_SSL`. Any `sslmode=` in the connection string is removed, because it would silently override the setting.
 
 ### Supabase
 
-Do **not** use the "Direct connection" host (`db.<ref>.supabase.co`): it only works over IPv6 and Render has no IPv6. Use the **pooler** instead:
+Do not use the "Direct connection" host (`db.<ref>.supabase.co`): it only works over IPv6 and Render has no IPv6. Use the pooler:
 
-1. Supabase dashboard > **Connect** > **Session pooler** (port `5432`).
-2. Copy that string. The user looks like `postgres.<project-ref>`, and the host like `aws-0-<region>.pooler.supabase.com`.
+1. Supabase dashboard, Connect, Session pooler (port `5432`).
+2. Copy that string. The user looks like `postgres.<project-ref>`, the host like `aws-0-<region>.pooler.supabase.com`.
 3. Use it as `DATABASE_URL`, with `DATABASE_SSL=require`.
 
 Use session mode (port 5432), not transaction mode (port 6543).
 
 ### Aiven
 
-1. In the Aiven console open your PostgreSQL service and copy the **Service URI**. Use it as `DATABASE_URL`.
-2. Download the **CA certificate** from the same page.
-3. Set `DATABASE_SSL=verify` and paste the whole certificate into `DATABASE_CA_CERT`. Pasting it with its real line breaks works; so does one line with `\n` between lines, or the base64 of the file.
+1. Open your PostgreSQL service and copy the Service URI. Use it as `DATABASE_URL`.
+2. Download the CA certificate from the same page.
+3. Set `DATABASE_SSL=verify` and paste the whole certificate into `DATABASE_CA_CERT` (real line breaks, or one line with `\n`, or base64 all work).
 
-If you prefer not to verify the certificate, leave `DATABASE_SSL=require` (the default) and skip the CA certificate.
+To skip certificate verification, leave `DATABASE_SSL=require` (the default).
 
 ### If it will not connect
 
-The real error code and message are written to the Render logs on every failed attempt (the connection string never is), and the short reason is shown in the dashboard banner and in `GET /health`. Common ones:
+The real error code and message are written to the Render logs on every failed attempt (the connection string never is), and the short reason is shown in the dashboard banner and in `GET /health`.
 
 | You see | Meaning |
 |---|---|
@@ -135,61 +66,53 @@ The real error code and message are written to the Render logs on every failed a
 
 ## Environment variables
 
-These are the only variables the app reads.
+These are the only variables the app reads. Version 1.2.0 did not add, rename or remove any.
 
 | Variable | Required | What it does |
 |---|:---:|---|
 | `DATABASE_URL` | yes | Postgres connection string. |
 | `DATABASE_SSL` | no | `require` (default: encrypted, not verified), `verify` (verified, uses `DATABASE_CA_CERT` if set), or `off`. |
 | `DATABASE_CA_CERT` | no | Provider CA certificate (PEM) for `DATABASE_SSL=verify`. |
-| `ENCRYPTION_KEY` | yes | Encrypts credentials and webhook secrets, and signs the admin login cookie. Refuses to start if missing or weak. **Never change it after first use.** |
+| `ENCRYPTION_KEY` | yes | Encrypts credentials and webhook secrets, and signs the admin login cookie. Refuses to start if missing or weak. Never change it after first use. |
 | `ADMIN_USERNAME` | yes | Dashboard login. |
-| `ADMIN_PASSWORD` | yes | Dashboard login. Use a long one (12 or more characters); a short or weak one only produces a warning in the logs. |
-| `ADMIN_PATH` | no | Hides the login page and dashboard under a path of your choice, for example `my-private-area`, giving `<BASE_URL>/my-private-area/login`. Any value is accepted. Leave it empty for the plain `/login` and `/dashboard`. |
+| `ADMIN_PASSWORD` | yes | Dashboard login. Use 12 or more characters; a short or weak one only produces a warning in the logs. |
+| `ADMIN_PATH` | no | Hides the login page and dashboard under a path of your choice, for example `my-private-area`, giving `<BASE_URL>/my-private-area/login`. Leave empty for the plain `/login` and `/dashboard`. |
 | `BASE_URL` | yes | Public URL of this service, used for media links. |
 | `MAX_CONNECTIONS` | no | Maximum number of WhatsApp connections. Default `3`. |
-| `PORT` | no | Default `3000` (Render sets it for you). |
+| `PORT` | no | Default `3000` (Render sets it). |
 | `LOG_LEVEL` | no | `warn` (default), `error`, `info` or `debug`. Secrets are never logged. |
+
+The ban protection limits are not environment variables on purpose: they are fixed in `src/safety/constants.js` and cannot be raised.
 
 ### Generating secrets
 
-**`ENCRYPTION_KEY`** (64 hex characters):
+`ENCRYPTION_KEY` (64 hex characters): `openssl rand -hex 32`, or `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Store a copy somewhere safe. If it is lost, existing links cannot be recovered and every connection must be linked again.
 
-- In Render's **Shell** tab: `openssl rand -hex 32`
-- Or: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
-- From a phone browser (no shell needed): open any page, type `javascript:` in the address bar yourself (browsers strip it when pasted), then immediately after it type or paste:
-
-  `void prompt('Copy this',Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join(''))`
-
-  and press Go. Copy the 64 characters from the box. Alternatively use your password manager's generator set to 40 or more random characters.
-
-Store a copy of the key somewhere safe. If it is lost, existing links cannot be recovered and every connection must be linked again.
-
-**`ADMIN_PASSWORD`**: any long random string, for example `openssl rand -base64 24`.
+`ADMIN_PASSWORD`: any long random string, for example `openssl rand -base64 24`.
 
 ---
 
-## Add and link your first connection
+## Add and link a connection
 
-1. Open `<BASE_URL>/dashboard` (with `ADMIN_PATH` set, `<BASE_URL>/<ADMIN_PATH>/dashboard`) and sign in.
-2. Go to the **Connections** tab, enter a **name** (for example `main`) and your n8n **webhook URL**, and press **Add connection**.
-3. A card shows the connection's **API key** and **webhook signing secret**. They are shown **once**. Copy both now. (You can issue new ones later with "New API key" and "New signing secret".)
-4. Press **Link** on the connection, enter the phone number with country code (digits only), and press **Generate pairing code**.
-5. On the phone: WhatsApp > Settings > Linked Devices > Link a Device > **Link with phone number instead**, and enter the code.
-6. The page switches to **Connected**. The link is stored encrypted in the database and survives redeploys.
-7. Use **Settings** on the connection to choose which events are forwarded (presence and contact updates are off by default), whether inbound media is downloaded, and the **maximum file size** (default 20 MB, never more than 50 MB). That one limit applies to uploads, URL downloads and inbound media for that connection.
+1. Open the dashboard and sign in.
+2. In the Connections tab enter a name (for example `main`) and your n8n webhook URL, and press Add connection.
+3. A card shows the connection's API key and webhook signing secret. They are shown once. Copy both now. New ones can be issued later with "New API key" and "New signing secret".
+4. Press Link on the connection, enter the phone number with country code (digits only), and press Generate pairing code.
+5. On the phone: WhatsApp, Settings, Linked Devices, Link a Device, "Link with phone number instead", and enter the code.
+6. The page switches to Connected. The link is stored encrypted in the database and survives redeploys.
+7. Use Settings on the connection to choose which events are forwarded (presence and contact updates are off by default), whether inbound media is downloaded, and the maximum file size (default 20 MB, never more than 50 MB).
 
-To call the API for that connection, send its key: `X-API-Key: <key>`. The key identifies the connection, so paths such as `/send/text` need no connection name.
+A number that has just been linked starts its [warm-up](#warm-up-by-connection-age) from day 1. Reconnecting an already linked number never restarts it.
 
----
+To call the API for a connection, send its key: `X-API-Key: <key>`. The key identifies the connection, so paths such as `/send/text` need no connection name.
 
-## Admin login and optional `ADMIN_PATH`
+### Admin login
 
-- **Credentials** stay the plain `ADMIN_USERNAME` and `ADMIN_PASSWORD` variables. The password is hashed internally (scrypt) at startup and compared in constant time; it is never logged or returned. A wrong user name and a wrong password give the same message.
-- **Session length is exactly 6 hours** from the moment of sign-in, per device. Activity does not extend it. After 6 hours (or after logging out) the dashboard sends you to the login page with a short "session ended" message. Each sign-in gets its own token. The cookie is `HttpOnly`, `Secure` and `SameSite=Strict`.
-- **Changing `ADMIN_PASSWORD`** (or `ENCRYPTION_KEY`) signs every device out.
-- **Login rate limit.** Each client address may fail 5 times, then is locked out for 15 minutes. On top of that, once more than 10 failures have happened across all addresses within 10 minutes, every login attempt is slowed progressively (up to 10 seconds), so many addresses together cannot guess faster, while the real admin can still sign in. Failures also get a small random delay.
-- **`ADMIN_PATH`** (optional). When set, the login page, dashboard, their files and the sign-in API live under that path and `/login` and `/dashboard` do not exist. When empty they are at `/login` and `/dashboard`. The public root `/` shows only a blank "OK" page either way.
+- Credentials are the plain `ADMIN_USERNAME` and `ADMIN_PASSWORD` variables. The password is hashed at startup (scrypt) and compared in constant time.
+- A login lasts exactly 6 hours and activity does not extend it. The cookie is `HttpOnly`, `Secure` and `SameSite=Strict`.
+- Changing `ADMIN_PASSWORD` or `ENCRYPTION_KEY` signs every device out.
+- Each client address may fail 5 times and is then locked out for 15 minutes. Many failures across addresses slow every attempt progressively.
+- With `ADMIN_PATH` set, the login page, dashboard, their files and the sign-in API live under that path and `/login` and `/dashboard` do not exist.
 
 ---
 
@@ -197,24 +120,218 @@ To call the API for that connection, send its key: `X-API-Key: <key>`. The key i
 
 | Caller | How it identifies the connection |
 |---|---|
-| Your n8n workflows | `X-API-Key: <that connection's key>` header on `/send/...`, `/chats/...`, `/status/...`, and so on. Keys in the query string are not accepted. |
-| The dashboard | Admin login cookie, naming the connection in the path: `/sessions/<name>/send/text`, `/sessions/<name>/chats`, and so on. |
+| Your workflows | `X-API-Key: <that connection's key>` header on `/send/...`, `/chats/...`, `/status/...`, `/safety/...` and so on. Keys in the query string are not accepted. |
+| The dashboard | Admin login cookie, naming the connection in the path: `/sessions/<name>/send/text`, and so on. |
 
-Requests made with the dashboard login that change something must also carry a custom header and a matching `Origin`; the dashboard does this itself. API-key requests are not affected.
-
-A key can only ever act on its own connection; using it with another connection's name returns 403. Calling an unscoped path with only the dashboard login returns an error telling you to use `/sessions/<name>/...`.
-
-`GET /health` is public and always returns 200 once the server is up:
+A key can only act on its own connection (another connection's name returns 403). `GET /health` is public and always returns 200 once the server is up:
 
 ```json
 { "success": true, "status": "ok", "database": { "state": "ready", "reason": null, "latencyMs": 12, "slow": false } }
 ```
 
-`database.state` is `connecting`, `ready`, or `failing` (with a short `reason`).
+---
+
+## Ban protection
+
+Every outbound action that can get a number restricted passes through a per-connection safety engine (`src/safety`). It is built for automation: replying to people who message the number is low risk and allowed in volume. It only stops the patterns that actually get numbers restricted: sudden volume from a new number, mass cold messaging, bursts, the same text to many strangers, and bulk lookups or group actions.
+
+Limits are per connection, never shared. The limits are hard ceilings in code. They cannot be raised by an environment variable or from the dashboard. A connection can only lower them with its `limitScale` setting (`PUT /sessions/<name>` with `{ "settings": { "limitScale": 0.5 } }`, range 0.1 to 1).
+
+Read the real numbers from a running service: `GET /safety/limits`.
+
+### Warm-up by connection age
+
+Age is the time since the connection was first linked. After day 21 the ceiling applies for good. A connection linked for more than 21 days, or one with no recorded link time (linked before this version), gets the ceiling at once.
+
+| Connection age | All messages per day | First contact messages per day |
+|---|---:|---:|
+| Days 1 to 3 | 200 | 10 |
+| Days 4 to 7 | 400 | 20 |
+| Days 8 to 14 | 700 | 40 |
+| Days 15 to 21 | 1000 | 60 |
+| After day 21 (ceiling) | 1500 | 100 |
+
+Other limits at the ceiling. Earlier ages use proportionally lower values (scaled by daily messages divided by 1500) but never below half of the ceiling value.
+
+| Limit | Ceiling | Day 1 to 3 |
+|---|---:|---:|
+| Messages per minute | 12 | 6 |
+| Messages per hour | 188 (one eighth of the day) | 25 |
+| Number existence checks per hour | 60 | 30 |
+| Profile picture, about, group list and group info lookups per day | 100 | 50 |
+| Reactions per day (polls count as messages) | 400 | 200 |
+| Status posts per day | 10 | 5 |
+| Status views per day | 500 | 250 |
+| Status likes, reactions and replies per day, together | 150 | 75 |
+| Groups created per day | 3 | 2 |
+| Participants added to groups per day | 60 | 30 |
+| Participants removed from groups per day | 60 | 30 |
+| Waiting items in the queue | 200 | 100 |
+
+Counters use rolling windows (the last 24 hours, hour or minute), not a midnight reset.
+
+### First contact and replies
+
+First contact means messaging a number that has never messaged this connection. It is the highest risk action, so it has its own small daily cap, slower pacing, and a registration check. Replying to someone who messaged in the last 24 hours is low risk: it is not first contact and only counts towards the overall message limits. People who have messaged the connection at any time are not first contact either. Conversations that already existed in WhatsApp when the service saw them count as known.
+
+Before a first contact message the number is checked against WhatsApp (cached for 5 days if registered, 6 hours if not). A number that is not registered is refused with `422` and the rule `number_not_on_whatsapp`, and the message is not counted.
+
+### Human-like timing
+
+- Between messages: a random 1.5 to 5 seconds when replying to someone who messaged in the last 24 hours, 3 to 10 seconds to people who messaged before, and a random 8 to 25 seconds between first contact messages. Reactions and status actions use 1 to 3 seconds, group actions 3 to 8 seconds.
+- Before each text send the connection shows typing for a time proportional to the message length (with random variation), then stops typing and sends.
+- Sends never go out at perfectly regular intervals.
+- The connection is never marked online on connect. Presence updates and read receipts are only ever sent when an API call explicitly asks for them (`/send/typing`, `/send/read`, `/chats/:id/read`, `/status/view`). Automatic read receipts are impossible by construction.
+
+### Duplicates and bulk
+
+- The exact same message to the same recipient within 60 seconds is refused (`duplicate_message`).
+- The same text to more than 5 different first contact recipients within an hour is stopped (`identical_bulk_message`). Vary the text or wait.
+
+### Queue, 202 and 429
+
+When a send cannot go out right now it is queued (bounded, per connection). A queued item older than 30 minutes is dropped.
+
+| Answer | When | What you get |
+|---|---|---|
+| `200` | The action finished within about 25 seconds | The normal success body, for example `{ "success": true, "messageId": "..." }` |
+| `202` | It is still waiting after about 25 seconds, or the wait is clearly longer | `{ "success": true, "queued": true, "status": "queued", "queueId": "...", "rule": "...", "reason": "...", "estimatedWaitSeconds": 40 }`. The outcome arrives as a `send.completed` or `send.failed` webhook event. |
+| `429` with `Retry-After` | A daily limit is used up, the queue is full, a duplicate or bulk rule applies, or the connection is in a protected pause | `{ "success": false, "error": "...", "rule": "daily_message_limit", "retryAfterSeconds": 3600, "limit": 1500, "used": 1500 }` |
+| `422` | The number is not on WhatsApp, or one request needs more than the daily limit allows | `{ "success": false, "error": "...", "rule": "number_not_on_whatsapp" }` |
+
+Every `rule` value: `daily_message_limit`, `first_contact_daily_limit`, `reaction_daily_limit`, `status_post_daily_limit`, `status_view_daily_limit`, `status_interaction_daily_limit`, `group_create_daily_limit`, `group_add_daily_limit`, `group_remove_daily_limit`, `number_check_hourly_limit`, `lookup_daily_limit`, `queue_full`, `duplicate_message`, `identical_bulk_message`, `number_not_on_whatsapp`, `protected_pause`. In a `202` the `rule` explains the delay: `pacing`, `first_contact_pacing`, `queue_position`, `minute_message_limit`, `hourly_message_limit`, `number_check_hourly_limit`, `waiting_for_connection`, `health_slowdown`.
+
+### Health, slowdown and protected pause
+
+The engine watches each connection: the failure rate over the last 50 sends (above about 15 percent slows it down), repeated rejected sends, repeated disconnects in a short time, a very low reply ratio once at least 20 first contacts have been made that day, and any forbidden or logged-out reason from WhatsApp.
+
+- Warning signs increase the delays (health rating `caution`). Normal use, including steady automatic replies, never triggers this.
+- Serious signs start a protected pause of a few hours (health rating `protected_pause`): a failure rate above 40 percent, 10 rejected sends in a row, 6 disconnects in 10 minutes, or a forbidden or logged-out disconnect (24 hours). During a pause sends are refused with `429` and `Retry-After`, a `connection.paused` webhook event is sent, and `connection.resumed` when it ends.
+- A forbidden (403) disconnect stops all reconnecting for that connection immediately.
+- Reconnects use exponential backoff with random jitter and never a tight loop. There is no automatic reconnect after logged out, forbidden or connection replaced. After "connection replaced" call `POST /session/reconnect` (or redeploy).
+
+### Safety routes
+
+| Method | Endpoint | Returns |
+|---|---|---|
+| GET | `/safety` | Today's usage against the limits for every action type, the warm-up stage and when the ceiling next rises, the health rating (`good`, `caution`, `protected_pause`) with a plain sentence, the end of any pause, and the queue length |
+| GET | `/safety/limits` | The constants themselves: ceilings, warm-up schedule, pacing ranges, thresholds |
+| GET | `/safety/queue/:queueId` | State of a queued or recently finished action |
+| GET | `/activity` | Recent events for the connection (connected, disconnected, paused, resumed, failed send, message sent), newest first |
+
+### Webhook events from the safety engine
+
+`send.completed` (`queueId`, `action`, `to`, `messageId`), `send.failed` (`queueId`, `action`, `to`, `error`, `rule`), `connection.paused` (`reason`, `code`, `pausedAt`, `resumesAt`) and `connection.resumed`. These are always delivered to a connection that has a webhook URL, whatever its event filter says.
 
 ---
 
-## Webhook payload
+## API reference
+
+### Send
+
+Every send goes through the [safety engine](#ban-protection) and can answer `200`, `202`, `422` or `429`.
+
+| Method | Endpoint | Body fields |
+|---|---|---|
+| POST | `/send/text` | `to`, `text`, `quotedMessageId?` |
+| POST | `/send/image` | `to`, `file` or `url`, `caption?`, `viewOnce?`, `quotedMessageId?` |
+| POST | `/send/video` | `to`, `file` or `url`, `caption?`, `viewOnce?`, `quotedMessageId?` |
+| POST | `/send/audio` | `to`, `file` or `url`, `ptt?`, `quotedMessageId?` |
+| POST | `/send/document` | `to`, `file` or `url`, `filename?`, `mimetype?`, `caption?`, `quotedMessageId?` |
+| POST | `/send/reaction` | `to`, `messageId`, `emoji` (empty string removes) |
+| POST | `/send/location` | `to`, `latitude`, `longitude`, `name?`, `address?` |
+| POST | `/send/contact` | `to`, `contactName`, `contactPhone` |
+| POST | `/send/poll` | `to`, `question`, `options` (2 to 12), `multiSelect?` |
+| POST | `/send/typing` | `to`, `duration?` (ms, max 10000). Explicit presence update. |
+| POST | `/send/read` | `chatId`, `messageId`, `participant?`. Explicit read receipt. |
+
+Media can be sent as a multipart upload (`file` field) or as JSON with a `url` field.
+
+### Chats
+
+| Method | Endpoint | Notes |
+|---|---|---|
+| GET | `/chats` | `?limit=50&offset=0` |
+| GET | `/chats/:chatId` | Single chat from the in-memory store |
+| GET | `/chats/:chatId/messages` | `?limit=20` (last messages from memory) |
+| POST | `/chats/:chatId/read` | Body `{ messageId }`. Explicit read receipt. |
+| PUT | `/chats/:chatId/archive` | Body `{ archive: true }` |
+| PUT | `/chats/:chatId/mute` | Body `{ mute: true, muteEndTime? }` |
+| PUT | `/chats/:chatId/pin` | Body `{ pin: true }` |
+| DELETE | `/chats/:chatId` | Delete chat |
+
+The in-memory store keeps contacts, chats, recent messages and received statuses per connection, bounded with eviction. It is rebuilt from WhatsApp events after a restart.
+
+### Contacts
+
+| Method | Endpoint | Notes |
+|---|---|---|
+| GET | `/contacts` | `?limit=100&offset=0&search=name` (from the store) |
+| GET | `/contacts/blocklist` | Counted as a lookup |
+| GET | `/contacts/:jid` | Single contact from the store |
+| GET | `/contacts/:jid/profilepic` | `{ profilePicUrl }`. Counted as a lookup. |
+| GET | `/contacts/:jid/status` | About text. Counted as a lookup. |
+| GET | `/contacts/:jid/exists` | Whether the number is on WhatsApp. Counted as a number check (60 per hour at the ceiling). |
+| POST | `/contacts/:jid/block` | Body `{ block: true }` |
+
+### Groups
+
+| Method | Endpoint | Notes |
+|---|---|---|
+| GET | `/groups` | The groups this connection belongs to. Cached for 5 minutes; `?refresh=1` forces a refresh, which counts as one lookup. |
+| POST | `/groups` | Body `{ subject, participants: ["jid", ...] }`. Counts against groups created per day. |
+| GET | `/groups/:groupId` | Full group metadata. Counted as a lookup. |
+| PUT | `/groups/:groupId/subject` | Body `{ subject }` |
+| PUT | `/groups/:groupId/description` | Body `{ description }` |
+| POST | `/groups/:groupId/participants` | Body `{ participants, action: "add" \| "remove" \| "promote" \| "demote" }`. Each added or removed participant counts against the daily limit. |
+| GET | `/groups/:groupId/invite` | Invite link |
+| DELETE | `/groups/:groupId/invite` | Revokes the invite link |
+| PUT | `/groups/:groupId/settings` | `{ setting: "announcement" \| "not_announcement" \| "locked" \| "unlocked" }` |
+| DELETE | `/groups/:groupId/leave` | Leave the group |
+
+### Status (stories)
+
+| Method | Endpoint | Notes |
+|---|---|---|
+| POST | `/status/text` | Body `{ text, backgroundColor?, font? }` |
+| POST | `/status/image` | `file` (multipart) or `url`, optional `caption` |
+| POST | `/status/video` | `file` (multipart) or `url`, optional `caption` |
+| POST | `/status/view` | Body `{ messageId, participant }`. Marks a status as seen. |
+| POST | `/status/react` | Body `{ statusOwnerJid, messageId, emoji }` |
+| POST | `/status/like` | Body `{ statusOwnerJid, messageId }` |
+| POST | `/status/reply` | Body `{ statusOwnerJid, messageId, text }` |
+| GET | `/status/received` | Statuses received by this connection, newest first (`?limit=50`, in memory, bounded) |
+| GET | `/status/privacy` | Whether read receipts are on |
+| POST | `/status/privacy/read-receipts` | Body `{ enabled }` |
+
+A status post is only delivered to the people it is addressed to. The gateway addresses it to the connection's known contacts and chats (recent chats first, at most 1000). If the connection does not know any contact yet, posting answers `409` instead of posting to nobody; wait a minute after connecting. Views, reactions and likes need WhatsApp's account-wide Read Receipts setting to be on. With it off the call succeeds but the response carries a `warning`, because WhatsApp then never shows the view to the owner.
+
+Posts, views and interactions (likes, reactions and replies together) each have their own daily limit.
+
+### Connection
+
+| Method | Endpoint | Notes |
+|---|---|---|
+| GET | `/health` | Public. Always 200 once up; includes the database state. |
+| GET | `/session` | Info for the connection the key belongs to |
+| POST | `/session/logout` | Unlinks the connection from WhatsApp. Link it again from the dashboard. |
+| POST | `/session/reconnect` | Reconnects a connection that stopped on purpose (for example replaced by another session) |
+
+### Managing connections (dashboard login only)
+
+| Method | Endpoint | Notes |
+|---|---|---|
+| GET | `/sessions` | List connections |
+| POST | `/sessions` | Create. Body `{ name, webhookUrl?, settings? }`. Returns the API key and signing secret once. |
+| PUT | `/sessions/:name` | Body `{ webhookUrl?, settings?: { events?, downloadMedia?, maxMediaMb?, limitScale? } }` |
+| POST | `/sessions/:name/rotate-key` | New API key, shown once |
+| POST | `/sessions/:name/rotate-secret` | New webhook signing secret, shown once |
+| DELETE | `/sessions/:name` | Remove the connection |
+| POST | `/sessions/:name/pair/code` | Body `{ phone }`. Returns a pairing code. |
+
+---
+
+## Webhooks
 
 Every event is sent to the connection's own webhook URL:
 
@@ -224,9 +341,15 @@ Every event is sent to the connection's own webhook URL:
   "connectionId": "0b9c5a52-6f0e-4d52-9c33-0e6a3d7a1f10",
   "connectionName": "main",
   "timestamp": 1718000000000,
-  "data": { ... }
+  "data": { }
 }
 ```
+
+### Delivery
+
+Delivery never blocks message handling. Each connection has its own small queue (at most 500 waiting events; the oldest are dropped beyond that). Several deliveries run at once, so events can arrive slightly out of order; use `timestamp` and `X-ADVIX-Delivery` if order or duplicates matter. A failed delivery is retried up to 3 times with exponential backoff and random jitter, without holding up other events. After repeated failures a circuit breaker stops contacting a dead receiver for a while (30 seconds, doubling up to 10 minutes) and then probes it with a single request. Redirects are not followed, so use the final URL.
+
+Webhook URLs must be `https://` when `BASE_URL` is https, and must not point to a private, loopback, link-local or cloud-metadata address. This is checked when the URL is saved and again on every delivery. `media.url` is a signed link that stops working after 6 hours.
 
 ### Verifying the signature
 
@@ -239,10 +362,32 @@ Each request carries these headers. No API key is ever sent.
 | `X-ADVIX-Event` | The event name |
 | `X-ADVIX-Delivery` | Unique id, the same across retries (use it to de-duplicate) |
 
-The HMAC key is the connection's **webhook signing secret**, and the signed text is `<timestamp>.<raw request body>`. Reject the request if the signature does not match, or if the timestamp is more than about 5 minutes old (replay protection). Node example:
+The HMAC key is the connection's webhook signing secret and the signed text is `<timestamp>.<raw request body>`. Reject the request if the signature does not match or the timestamp is more than about 5 minutes old.
+
+**Verifying in n8n.** Set the Webhook node's Options, "Raw Body" to on, so the exact bytes are available as binary data. Then add a Code node right after the Webhook node (Run Once for All Items) with the secret stored in a credential or variable instead of the code:
 
 ```js
-const crypto = require('crypto');
+const crypto = require('crypto');                     // allow with NODE_FUNCTION_ALLOW_BUILTIN=crypto on self-hosted n8n
+const SECRET = $env.ADVIX_WEBHOOK_SECRET;             // or paste the secret here for a quick test
+const item = $input.first();
+
+const headers = item.json.headers;
+const ts = headers['x-advix-timestamp'];
+const sig = headers['x-advix-signature'] || '';
+const raw = Buffer.from(item.binary.data.data, 'base64').toString('utf8');   // the raw body
+
+const expected = 'sha256=' + crypto.createHmac('sha256', SECRET).update(`${ts}.${raw}`).digest('hex');
+const a = Buffer.from(expected), b = Buffer.from(sig);
+const fresh = Math.abs(Date.now() / 1000 - Number(ts)) <= 300;
+const valid = fresh && a.length === b.length && crypto.timingSafeEqual(a, b);
+
+if (!valid) throw new Error('Invalid ADVIX signature');
+return [{ json: JSON.parse(raw) }];
+```
+
+Anything after the Code node only runs for authentic requests. Plain Node:
+
+```js
 function verify(rawBody, headers, secret) {
   const ts = headers['x-advix-timestamp'];
   if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;
@@ -252,25 +397,23 @@ function verify(rawBody, headers, secret) {
 }
 ```
 
-Failed deliveries are retried 3 times. Redirects are not followed, so use the final URL.
-
-Webhook URLs must be `https://` when `BASE_URL` is https, and must not point to a private, loopback, link-local or cloud-metadata address. This is checked when the URL is saved and again on every delivery. `media.url` in a webhook is a signed link that stops working after 6 hours; download the file promptly.
-
 ### Events
 
 | Event | Trigger |
 |---|---|
-| `message.received` | New inbound message (text, media, etc.) |
+| `message.received` | New inbound message, including messages that arrived while the service was reconnecting |
 | `message.status` | Delivery ack changed: `sent`, `delivered`, `read`, `played` |
 | `message.reaction` | Reaction added or removed |
 | `message.deleted` | Message deleted |
 | `message.edited` | Message edited |
-| `status.received` | Someone posted a status / story |
-| `group.participants.update` | Member added / removed / promoted / demoted |
+| `status.received` | Someone posted or deleted a status |
+| `group.participants.update` | Member added, removed, promoted or demoted |
 | `group.updated` | Group name, description or settings changed |
 | `call.received` | Incoming voice or video call |
 | `contact.updated` | Contact name or pushname changed (off by default) |
-| `presence.update` | Online / typing / offline presence (off by default) |
+| `presence.update` | Online, typing or offline presence (off by default) |
+| `send.completed`, `send.failed` | A queued send finished or failed (always delivered) |
+| `connection.paused`, `connection.resumed` | Protected pause started or ended (always delivered) |
 
 ### `message.received` data
 
@@ -281,6 +424,8 @@ Webhook URLs must be `https://` when `BASE_URL` is https, and must not point to 
   "fromMe":          false,
   "sender":          "254712345678@s.whatsapp.net",
   "senderPhone":     "254712345678",
+  "senderLid":       null,
+  "chatPhone":       "254712345678",
   "pushName":        "John",
   "isGroup":         false,
   "timestamp":       1718000000000,
@@ -292,6 +437,20 @@ Webhook URLs must be `https://` when `BASE_URL` is https, and must not point to 
 }
 ```
 
+When WhatsApp identifies a person by a `lid` instead of a phone number, `senderPhone` and `chatPhone` carry the real phone number where it can be determined, and `senderLid` carries the lid. `type` is the real content type (`text`, `image`, `video`, `audio`, `document`, `sticker`, `location`, `contact`, `poll`, `reaction`, `protocol` and so on); encryption housekeeping keys are never reported as the type.
+
+### `status.received` data
+
+```json
+{
+  "sender": "254712345678@s.whatsapp.net", "senderPhone": "254712345678", "senderLid": null,
+  "pushName": "John", "messageId": "3EB0...", "timestamp": 1718000000000,
+  "type": "image", "text": "caption", "media": { }
+}
+```
+
+When a status is deleted, `type` is `protocol` and `deletedMessageId` holds the id of the status that was deleted.
+
 ### `message.status` data
 
 ```json
@@ -300,237 +459,52 @@ Webhook URLs must be `https://` when `BASE_URL` is https, and must not point to 
 
 ---
 
-## 🧩 REST API reference
+## n8n examples
 
-### Send
+Auto-reply when someone texts "invoice":
 
-| Method | Endpoint | Body fields |
-|---|---|---|
-| POST | `/send/text` | `to`, `text`, `quotedMessageId?` |
-| POST | `/send/image` | `to`, `file` or `url`, `caption?`, `viewOnce?`, `quotedMessageId?` |
-| POST | `/send/video` | `to`, `file` or `url`, `caption?`, `viewOnce?`, `quotedMessageId?` |
-| POST | `/send/audio` | `to`, `file` or `url`, `ptt?`, `quotedMessageId?` |
-| POST | `/send/document` | `to`, `file` or `url`, `filename?`, `mimetype?`, `caption?`, `quotedMessageId?` |
-| POST | `/send/reaction` | `to`, `messageId`, `emoji` (empty string removes) |
-| POST | `/send/location` | `to`, `latitude`, `longitude`, `name?`, `address?` |
-| POST | `/send/contact` | `to`, `contactName`, `contactPhone` |
-| POST | `/send/poll` | `to`, `question`, `options` (array 2–12), `multiSelect?` |
-| POST | `/send/typing` | `to`, `duration?` (ms, max 10000) |
-| POST | `/send/read` | `chatId`, `messageId`, `participant?` |
+```text
+Webhook Trigger (ADVIX-MD posts here)
+  IF  data.text  contains  "invoice"
+    HTTP Request
+      POST  https://your-service.onrender.com/send/text
+      Header:  X-API-Key: <that connection's key>
+      Body:    { "to": "{{ $json.data.chatId }}", "text": "Hi! Your invoice is ready." }
+```
 
-**Media** can be sent two ways:
-- **File upload** — `Content-Type: multipart/form-data` with a `file` field
-- **URL** — `Content-Type: application/json` with a `url` field
+Send a PDF: `POST /send/document` with `{ "to": "254712345678", "url": "https://yoursite.com/invoice-001.pdf", "filename": "Invoice-001.pdf", "mimetype": "application/pdf" }`.
 
-### Chats
+Voice note: `POST /send/audio` as multipart with `file`, `to` and `ptt=true`.
 
-| Method | Endpoint | Notes |
-|---|---|---|
-| GET | `/chats` | `?limit=50&offset=0` |
-| GET | `/chats/:chatId` | Single chat from local store |
-| GET | `/chats/:chatId/messages` | `?limit=20` (last N from memory store) |
-| POST | `/chats/:chatId/read` | Body: `{ messageId }` |
-| PUT | `/chats/:chatId/archive` | Body: `{ archive: true }` |
-| PUT | `/chats/:chatId/mute` | Body: `{ mute: true, muteEndTime? }` |
-| PUT | `/chats/:chatId/pin` | Body: `{ pin: true }` |
-| DELETE | `/chats/:chatId` | Delete chat |
+Track delivery: trigger on `message.status` and switch on `data.status` (`delivered`, `read`, `played`).
 
-### Contacts
-
-| Method | Endpoint | Notes |
-|---|---|---|
-| GET | `/contacts` | `?limit=100&offset=0&search=name` |
-| GET | `/contacts/blocklist` | All blocked numbers |
-| GET | `/contacts/:jid` | Single contact from store |
-| GET | `/contacts/:jid/profilepic` | Returns `{ profilePicUrl }` |
-| GET | `/contacts/:jid/status` | WhatsApp "About" text |
-| POST | `/contacts/:jid/block` | Body: `{ block: true }` |
-
-### Groups
-
-| Method | Endpoint | Notes |
-|---|---|---|
-| POST | `/groups` | Body: `{ subject, participants: ["jid",...] }` |
-| GET | `/groups/:groupId` | Full group metadata |
-| PUT | `/groups/:groupId/subject` | Body: `{ subject }` |
-| PUT | `/groups/:groupId/description` | Body: `{ description }` |
-| POST | `/groups/:groupId/participants` | Body: `{ participants, action: "add"\|"remove"\|"promote"\|"demote" }` |
-| GET | `/groups/:groupId/invite` | Returns invite link |
-| DELETE | `/groups/:groupId/invite` | Revokes invite link |
-| PUT | `/groups/:groupId/settings` | `{ setting: "announcement"\|"not_announcement"\|"locked"\|"unlocked" }` |
-| DELETE | `/groups/:groupId/leave` | Leave the group |
-
-### Status (Stories)
-
-| Method | Endpoint | Notes |
-|---|---|---|
-| POST | `/status/text` | Body: `{ text, backgroundColor?, font? }` |
-| POST | `/status/image` | `file` (multipart) or `url` + optional `caption` |
-| POST | `/status/video` | `file` (multipart) or `url` + optional `caption` |
-| POST | `/status/view` | Body: `{ messageId, participant }` — marks a story as seen |
-| POST | `/status/react` | Body: `{ statusOwnerJid, messageId, emoji }` |
-| POST | `/status/like` | Body: `{ statusOwnerJid, messageId }` — sends ❤️ |
-| POST | `/status/reply` | Body: `{ statusOwnerJid, messageId, text }` |
-
-> **Repost** — Not a native WhatsApp API. Download the status media via its `url` from the `status.received` webhook, then re-post with `/status/image` or `/status/video`.
-
-### Connection info & health
-
-| Method | Endpoint | Auth | Notes |
-|---|---|:---:|---|
-| GET | `/health` | none | Always 200 once up; includes database state |
-| GET | `/session` | API key | Info for the connection the key belongs to |
-| POST | `/session/logout` | API key | Unlinks that connection from WhatsApp. Link it again from the dashboard. |
-
-### Managing connections (dashboard login only)
-
-| Method | Endpoint | Notes |
-|---|---|---|
-| GET | `/sessions` | List connections |
-| POST | `/sessions` | Create. Body `{ name, webhookUrl? }`. Returns the API key and signing secret once. |
-| PUT | `/sessions/:name` | Body `{ webhookUrl?, settings?: { events?, downloadMedia? } }` |
-| POST | `/sessions/:name/rotate-key` | New API key, shown once |
-| POST | `/sessions/:name/rotate-secret` | New webhook signing secret, shown once |
-| DELETE | `/sessions/:name` | Remove the connection |
-| POST | `/sessions/:name/pair/code` | Body `{ phone }`. Returns a pairing code. |
+Handle a queued send: if the response has `queued: true`, wait for the `send.completed` or `send.failed` webhook event carrying the same `queueId`.
 
 ---
 
-## 🔗 n8n integration examples
+## Phone number format
 
-<details>
-<summary><b>Example 1 — Auto-reply when someone texts "invoice"</b></summary>
-<br>
-
-```text
-Webhook Trigger  ← ADVIX-MD posts here
-  └─ IF  data.text  contains  "invoice"
-       └─ HTTP Request
-            POST  https://your-service.onrender.com/send/text
-            Header:  X-API-Key: <that connection's key>
-            Body:    { "to": "{{ $json.data.chatId }}",
-                       "text": "Hi! Your invoice is ready." }
-```
-
-</details>
-
-<details>
-<summary><b>Example 2 — Send a PDF document</b></summary>
-<br>
-
-```json
-POST /send/document
-{
-  "to": "254712345678@s.whatsapp.net",
-  "url": "https://yoursite.com/invoice-001.pdf",
-  "filename": "Invoice-001.pdf",
-  "mimetype": "application/pdf",
-  "caption": "Your invoice for March"
-}
-```
-
-</details>
-
-<details>
-<summary><b>Example 3 — Track real delivery status</b></summary>
-<br>
-
-```text
-Webhook Trigger  ← fires on event: "message.status"
-  └─ Switch on data.status
-       ├─ "delivered" → mark CRM record as delivered
-       ├─ "read"      → stop follow-up reminder sequence
-       └─ "played"    → log voice note as heard
-```
-
-</details>
-
-<details>
-<summary><b>Example 4 — Send a voice note</b></summary>
-<br>
-
-```text
-POST /send/audio   (multipart/form-data)
-  file:  <audio file>
-  to:    254712345678@s.whatsapp.net
-  ptt:   true
-```
-
-</details>
-
-<details>
-<summary><b>Example 5 — Post a text status</b></summary>
-<br>
-
-```json
-POST /status/text
-{
-  "text": "Closed for the public holiday. Back on Monday!",
-  "backgroundColor": "#128C7E"
-}
-```
-
-</details>
-
----
-
-## 🧾 JID format reference
+Every `to` and `phone` field wants country code plus number, digits only, no `+`, no leading `0`. A full JID also works.
 
 | Type | Format |
 |---|---|
-| Individual | `254712345678@s.whatsapp.net` |
+| Individual | `254712345678@s.whatsapp.net` (or just `254712345678`) |
 | Group | `XXXXXXXXXX-XXXXXXXXXX@g.us` |
 | Status broadcast | `status@broadcast` (handled internally) |
 
-The API accepts bare numbers too — `254712345678` — and normalises them automatically.
-
-### Phone number format — the #1 beginner mistake
-
-Every `to` / `phone` field wants **country code + number, digits only, no `+`, no leading `0`.**
-
 | What you type | Result |
 |---|---|
-| `254712345678` | ✅ Correct |
-| `0712345678` | ❌ Rejected — that's the local dial format, not international |
-| `+254712345678` | ❌ Rejected — drop the `+` |
-| `254 712 345 678` | ❌ Rejected — no spaces |
+| `254712345678` | Correct |
+| `0712345678` | Rejected: that is the local dial format |
+| `+254712345678` | Rejected: drop the `+` |
+| `254 712 345 678` | Rejected: no spaces |
 
-The rule, in one line: **take the number as you'd save it in your phone with a country code, then delete the `+`.** If your number normally starts with a `0` when dialing domestically (common in Kenya, the UK, and many other countries), that `0` gets replaced by the country code — it doesn't get kept. So Kenya's `0712345678` becomes `254712345678`, not `2540712345678`.
-
-Send an invalid format and the API returns a clear `400` error explaining the fix, rather than silently failing — see [`normalizeJid`](./src/utils.js) if you want to read the exact logic.
+Take the number as you would save it with a country code, then delete the `+`. A leading `0` used for domestic dialing is replaced by the country code, not kept: Kenya's `0712345678` becomes `254712345678`.
 
 ---
 
-## 🧱 Design principles
+## Design principles
 
-<div align="center">
+Simple (many numbers, one gateway, no bloat). Disk-free (nothing important lives on disk). Link-durable (encrypted Postgres storage so links survive redeploys). Careful (limits that protect the number without making automation impractical). Free-tier friendly (Render, Aiven, Supabase).
 
-| ✅ Simple | ✅ Disk-free | ✅ Link-durable | ✅ Zero-Cost Friendly |
-|:---------:|:-------------------:|:-------------------:|:---------------------:|
-| Many numbers, one gateway, no bloat | Nothing important lives on disk | Encrypted Postgres storage for redeploy-proof links | Free-tier hosting friendly (Render, Aiven, Supabase) |
-
-</div>
-
----
-
-## 🤝 Contributing & Support
-
-<div align="center">
-
-[![GitHub](https://img.shields.io/badge/GitHub-Discussion-181717?style=for-the-badge&logo=github&logoColor=white)](../../discussions)
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-Connect-0077B5?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/advay-glimmer-571145380)
-[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-support%20this%20project-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/advay254)
-
-**💬 Open a [GitHub Issue](../../issues) or [Discussion](../../discussions) — public conversations help everyone**
-
-</div>
-
----
-
-<div align="center">
-
-**"Automate the repetitive. Optimize the important. Build what lasts."**
-
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0f2f1f,100:128C7E&height=110&section=footer" width="100%" alt="" />
-
-</div>
+Open a GitHub issue or discussion for questions and ideas.
