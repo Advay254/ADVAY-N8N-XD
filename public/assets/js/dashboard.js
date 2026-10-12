@@ -464,7 +464,7 @@ document.getElementById('sendBtn').addEventListener('click', (e) => withLoading(
   if (needConn()) return;
   if (!to || !text) return advixToast('Enter both a recipient and a message.', 'err');
   const d = await apiPost(scoped('/send/text'), { to, text });
-  advixToast(d.success ? 'Message sent.' : (d.error || 'Send failed.'), d.success ? 'ok' : 'err');
+  advixToast(d.success ? (d.queued ? 'Message queued: ' + (d.reason || 'it will be sent shortly.') : 'Message sent.') : (d.error || 'Send failed.'), d.success ? 'ok' : 'err');
   if (d.success) document.getElementById('sendText').value = '';
 }, 'Sending…'));
 
