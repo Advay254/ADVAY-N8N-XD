@@ -30,10 +30,11 @@ const CREATE_LOCK_KEY = '7348291650318473';
 const COLS = `id, name, webhook_url, api_key_hash, phone_number, status, link_state,
               linked_at, settings, created_at, updated_at`;
 
+// Messages from coded() are written for the caller and are safe to return.
 function coded(code, message, status) {
   const e = new Error(message);
   e.code = code;
-  if (status) e.statusCode = status;
+  if (status) { e.statusCode = status; e.expose = status < 500; }
   return e;
 }
 
@@ -42,30 +43,39 @@ function normalizeName(raw) { return String(raw || '').trim().toLowerCase(); }
 function isValidName(name)  { return NAME_PATTERN.test(name); }
 
 function defaultSettings() {
-  return { events: EVENT_TYPES.filter(e => !NOISY_EVENTS.includes(e)), downloadMedia: true };
+  return {
+    events: EVENT_TYPES.filter(e => !NOISY_EVENTS.includes(e)),
+    downloadMedia: true,
+    maxMediaMb: setting.DEFAULT_MAX_MEDIA_MB,
+  };
 }
 
+function clampMediaMb(n) {
+  return Math.min(setting.HARD_MAX_MEDIA_MB, Math.max(1, Math.floor(n)));
+}
+
+// Lenient: used for values read back from the database. Unknown or malformed
+// values fall back to the current/default value; the size is always clamped to
+// the hard ceiling, so the stored setting can never exceed it.
 function normalizeSettings(raw, base) {
   const start = base || defaultSettings();
-  const out = { events: start.events.slice(), downloadMedia: start.downloadMedia };
+  const out = { events: start.events.slice(), downloadMedia: start.downloadMedia, maxMediaMb: clampMediaMb(start.maxMediaMb || setting.DEFAULT_MAX_MEDIA_MB) };
   if (raw && typeof raw === 'object') {
     if (Array.isArray(raw.events)) out.events = EVENT_TYPES.filter(e => raw.events.includes(e));
     if (typeof raw.downloadMedia === 'boolean') out.downloadMedia = raw.downloadMedia;
+    const mb = Number(raw.maxMediaMb);
+    if (raw.maxMediaMb !== undefined && Number.isFinite(mb)) out.maxMediaMb = clampMediaMb(mb);
   }
   return out;
 }
 
-function validateWebhookUrl(raw) {
-  const v = String(raw == null ? '' : raw).trim();
-  if (!v) return { ok: true, value: null };
-  if (v.length > 2048) return { ok: false, error: 'Webhook URL is too long.' };
-  let u;
-  try { u = new URL(v); } catch { return { ok: false, error: 'Webhook URL must be a valid http(s) URL.' }; }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
-    return { ok: false, error: 'Webhook URL must start with http:// or https://.' };
-  }
-  return { ok: true, value: v };
+// Maximum accepted media size, in bytes, for a connection. Every size check
+// (uploads, URL downloads, inbound media) reads from here.
+function maxMediaBytes(connRow) {
+  const mb = connRow && connRow.settings && connRow.settings.maxMediaMb;
+  return clampMediaMb(Number.isFinite(mb) ? mb : setting.DEFAULT_MAX_MEDIA_MB) * 1024 * 1024;
 }
+function maxMediaBytesFor(connId) { return maxMediaBytes(peek(connId)); }
 
 function mapRow(r) {
   return {
@@ -301,7 +311,8 @@ async function setStatus(id, status) {
 
 module.exports = {
   EVENT_TYPES, NOISY_EVENTS,
-  normalizeName, isValidName, normalizeSettings, defaultSettings, validateWebhookUrl, publicView,
+  normalizeName, isValidName, normalizeSettings, defaultSettings, publicView,
+  maxMediaBytes, maxMediaBytesFor,
   resolveByApiKey, resolveByName, peek, invalidateRegistry,
   listConnections, getConnection, createConnection, updateConnection,
   rotateApiKey, rotateWebhookSecret, getWebhookSecret, deleteConnection,
