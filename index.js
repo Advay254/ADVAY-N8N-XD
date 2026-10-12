@@ -3,19 +3,20 @@
 // ADVIX-MD: WhatsApp to HTTP gateway.
 //
 // Startup order matters:
-//   1. Validate configuration (ENCRYPTION_KEY must be present and strong).
+//   1. Validate configuration (ENCRYPTION_KEY must be present and strong),
+//      hash the admin password.
 //   2. Start listening IMMEDIATELY, so Render's health check passes.
 //   3. Connect to the database in the background, with retries.
 //   4. Once the database is ready, start the connection supervisor, which
 //      reconnects every linked connection this instance holds the lease for.
 
 const path    = require('path');
-const fs      = require('fs-extra');
 const express = require('express');
 
-const setting = require('./setting');
-const log     = require('./src/log');
+const setting   = require('./setting');
+const log       = require('./src/log');
 const appCrypto = require('./src/crypto');
+const adminAuth = require('./src/adminAuth');
 
 // ── 1. Configuration ────────────────────────────────────────────────
 if (setting.CONFIG_ERRORS.length) {
@@ -30,27 +31,59 @@ try {
   process.exit(1);
 }
 if (setting.ADMIN_PASSWORD) log.registerSecret(setting.ADMIN_PASSWORD);
+adminAuth.init();   // hashes the password; the plain value is then dropped from memory
+if (setting.ADMIN_PATH_ADJUSTED) log.warn('ADMIN_PATH contained "." or ".." segments; they were renamed because browsers would collapse them.');
 
 const db  = require('./src/db/pool');
 const { stopAll, startSupervisor } = require('./src/connection');
+const { securityHeaders, csrfGuard, rootPage } = require('./src/security');
+const { serveMedia } = require('./src/media');
 
-const MEDIA_DIR = path.join(__dirname, 'data', 'media');
-fs.ensureDirSync(MEDIA_DIR);
+const BASE = setting.ADMIN_BASE;
+const PUBLIC_DIR = path.join(__dirname, 'public');
+
+// Runs `router` for requests under the admin base path only, with the base
+// stripped. The prefix is compared as plain text, so ADMIN_PATH can contain
+// any characters. With no ADMIN_PATH the router simply answers at the root.
+function mountAtAdminBase(router) {
+  if (!BASE) return router;
+  return (req, res, next) => {
+    const p = req.path;
+    if (p !== BASE && !p.startsWith(BASE + '/')) return next();
+    const original = req.url;
+    req.url = original.slice(BASE.length) || '/';
+    router(req, res, (err) => { req.url = original; next(err); });
+  };
+}
 
 function buildApp() {
   const app = express();
-  app.set('trust proxy', 1); // Render terminates TLS in front of us; makes req.ip the real client
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1); // Render terminates TLS in front of us; makes req.ip and req.secure real
 
-  app.use(express.json({ limit: '25mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '25mb' }));
-  app.use('/media',  express.static(MEDIA_DIR));
-  app.use('/assets', express.static(path.join(__dirname, 'public', 'assets')));
+  app.use(securityHeaders);
+
+  // Small bodies everywhere. File uploads are multipart and are handled (with a
+  // per-connection limit) inside the routes that accept files.
+  app.use(express.json({ limit: '100kb' }));
+  app.use(express.urlencoded({ extended: false, limit: '100kb' }));
+
+  // State-changing requests that rely on the browser cookie need the custom
+  // header (and a matching Origin when the browser sends one).
+  app.use(csrfGuard);
 
   // ── Public ───────────────────────────────────────────────────────
+  app.get('/', rootPage);
   const { healthRouter, sessionRouter } = require('./src/routes/session');
-  app.use('/',     healthRouter);                    // GET /health
-  app.use('/',     require('./src/routes/pages'));   // / , /login , /dashboard
-  app.use('/auth', require('./src/routes/auth'));    // login/logout/status
+  app.use('/', healthRouter);                         // GET /health
+  app.get('/media/:name', serveMedia);                // signed, expiring links only
+
+  // ── Admin: login page, dashboard, static files, auth API ─────────
+  const admin = express.Router();
+  admin.use('/assets', express.static(path.join(PUBLIC_DIR, 'assets'), { index: false, dotfiles: 'ignore', maxAge: '1h' }));
+  admin.use('/auth', require('./src/routes/auth'));
+  admin.use('/', require('./src/routes/pages'));
+  app.use(mountAtAdminBase(admin));
 
   // ── Connection-scoped routes ─────────────────────────────────────
   // Each is reachable two ways:
@@ -81,19 +114,22 @@ function buildApp() {
     app.use(`/${name}`,                connectionAuth, apiRateLimit, router);
     app.use(`/sessions/:name/${name}`, connectionAuth, apiRateLimit, router);
   }
-  // pair.js authenticates inside, because GET /pair is a public redirect.
+  // pair.js authenticates inside each route.
   app.use('/pair',                pairRouter);
   app.use('/sessions/:name/pair', pairRouter);
 
   app.use((req, res) => res.status(404).json({ success: false, error: 'Endpoint not found.' }));
 
+  // Errors never expose internal messages, paths or stack traces.
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
+    if (res.headersSent) return req.socket.destroy();
+    if (err && err.type === 'entity.parse.failed') return res.status(400).json({ success: false, error: 'The request body is not valid JSON.' });
+    if (err && err.type === 'entity.too.large')    return res.status(413).json({ success: false, error: 'The request body is too large.' });
     const status = err && (err.statusCode || err.status);
-    if (status && status >= 400 && status < 500) {
-      return res.status(status).json({ success: false, error: err.message || 'Bad request.' });
-    }
-    log.error('Unhandled request error', { path: req.path, message: err && err.message });
+    if (err && err.expose && status) return res.status(status).json({ success: false, error: err.message });
+    if (status && status >= 400 && status < 500) return res.status(status).json({ success: false, error: 'The request was rejected.' });
+    log.error('Unhandled request error', { method: req.method, message: err && err.message });
     res.status(500).json({ success: false, error: 'Internal server error.' });
   });
 
@@ -104,8 +140,9 @@ function buildApp() {
 const app    = buildApp();
 const server = app.listen(setting.PORT, () => {
   log.info(`Listening on port ${setting.PORT}.`);
-  // Make sure the operator sees one line even at the default warn level.
-  console.log(`ADVIX-MD listening on port ${setting.PORT}. Dashboard: ${setting.BASE_URL}/dashboard`);
+  // Print the dashboard address only when no custom path is set, so a private
+  // ADMIN_PATH never ends up in the logs.
+  console.log(`Server listening on port ${setting.PORT}.${BASE ? '' : ` Dashboard: ${setting.BASE_URL}/dashboard`}`);
 });
 // Longer than Render's proxy keep-alive, to avoid sporadic 502s on reused connections.
 server.keepAliveTimeout = 120_000;
@@ -117,11 +154,11 @@ db.start();
 
 // ── Graceful shutdown ───────────────────────────────────────────────
 let shuttingDown = false;
-async function shutdown(signal) {
+async function shutdown(reason, exitCode = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`Received ${signal}; shutting down.`);
-  const force = setTimeout(() => { console.error('Shutdown took too long; exiting.'); process.exit(1); }, 25_000);
+  console.log(`Shutting down (${reason}).`);
+  const force = setTimeout(() => { console.error('Shutdown took too long; exiting.'); process.exit(exitCode || 1); }, exitCode ? 10_000 : 25_000);
   if (force.unref) force.unref();
   try {
     await new Promise(resolve => {
@@ -134,11 +171,20 @@ async function shutdown(signal) {
   } catch (err) {
     console.error('Error during shutdown:', err && err.message);
   }
-  process.exit(0);
+  process.exit(exitCode);
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT',  () => shutdown('SIGINT'));
 
-// Nothing a socket, a webhook receiver or the database does may crash the process.
-process.on('uncaughtException',  err => log.error('Uncaught exception',  { message: err && err.message, stack: err && err.stack && err.stack.split('\n').slice(0, 4).join(' | ') }));
-process.on('unhandledRejection', err => log.error('Unhandled rejection', { message: err && err.message }));
+// A fatal error is logged and the process exits (after a short, clean
+// shutdown) so Render restarts it in a known-good state. Errors are not
+// swallowed.
+function fatal(kind, err) {
+  log.error(`Fatal ${kind}; exiting so the platform can restart the process.`, {
+    message: err && err.message,
+    stack: err && err.stack ? String(err.stack).split('\n').slice(0, 6).join(' | ') : undefined,
+  });
+  shutdown(kind, 1);
+}
+process.on('uncaughtException',  (err) => fatal('uncaughtException', err));
+process.on('unhandledRejection', (err) => fatal('unhandledRejection', err));

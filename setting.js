@@ -37,6 +37,22 @@ const sslRaw = String(process.env.DATABASE_SSL || 'require').trim().toLowerCase(
 const logRaw = String(process.env.LOG_LEVEL || 'warn').trim().toLowerCase();
 const port   = clampInt(process.env.PORT, 3000, 1, 65535);
 
+// ADMIN_PATH (optional): where the login page and dashboard live. Anything the
+// owner chooses is accepted. Empty means the plain /login and /dashboard.
+// Each segment is URL-encoded so the value can contain any characters. The
+// browser would collapse "." and ".." segments, so those are renamed.
+function normalizeAdminPath(raw) {
+  const v = String(raw || '').trim();
+  if (!v) return { base: '', adjusted: false };
+  let adjusted = false;
+  const segs = v.split('/').filter(Boolean).map(seg => {
+    if (seg === '.' || seg === '..') { adjusted = true; return seg === '.' ? 'dot' : 'dotdot'; }
+    return encodeURIComponent(seg);
+  });
+  return { base: segs.length ? '/' + segs.join('/') : '', adjusted };
+}
+const adminPath = normalizeAdminPath(process.env.ADMIN_PATH);
+
 const configErrors = [];
 if (!SSL_MODES.includes(sslRaw)) {
   configErrors.push(`DATABASE_SSL must be one of: ${SSL_MODES.join(', ')} (got "${sslRaw}").`);
@@ -54,17 +70,25 @@ const setting = {
   PORT:             port,
   BASE_URL:         String(process.env.BASE_URL || `http://localhost:${port}`).trim().replace(/\/+$/, ''),
   LOG_LEVEL:        LOG_LEVELS.includes(logRaw) ? logRaw : 'warn',
+  ADMIN_BASE:       adminPath.base,            // '' or '/something'
+  ADMIN_PATH_ADJUSTED: adminPath.adjusted,
 
   CONFIG_ERRORS: configErrors,
 
   // ── Constants (formerly environment variables) ─────────────────────
   SERVICE_NAME:         'ADVIX-MD',
-  MAX_MEDIA_MB:         20,     // inbound/outbound media size cap
-  MEDIA_CLEANUP_HOURS:  24,     // downloaded inbound media is deleted after this
+  ADMIN_SESSION_HOURS:  6,      // fixed admin login lifetime, not extended by activity
+  DEFAULT_MAX_MEDIA_MB: 20,     // default for each connection's "maximum file size" setting
+  HARD_MAX_MEDIA_MB:    50,     // ceiling the per-connection setting can never exceed
+  MEDIA_LINK_TTL_SEC:   6 * 3600, // signed inbound-media links expire after this
+  MEDIA_CLEANUP_HOURS:  12,     // downloaded inbound media is deleted after this
   WEBHOOK_RETRIES:      3,      // delivery attempts per event
   WEBHOOK_TIMEOUT_MS:   10_000,
   WEBHOOK_QUEUE_MAX:    500,    // per connection; oldest events are dropped beyond this
   HANDSHAKE_SETTLE_MS:  3000,   // wait after opening a fresh socket before asking for a pairing code
 };
+
+// Production means the public URL is https. Webhook and media URLs must then be https.
+setting.IS_PRODUCTION = setting.BASE_URL.startsWith('https://');
 
 module.exports = setting;

@@ -86,7 +86,7 @@ graph LR
 3. Set **Build command** `npm install`, **Start command** `node index.js`, and **Health check path** `/health`.
 4. Add the environment variables from the table below under **Environment**. At minimum: `DATABASE_URL`, `ENCRYPTION_KEY`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `BASE_URL`.
 5. Deploy. The service starts listening immediately and connects to the database in the background, so the deploy goes green even if the database is slow. If the database cannot be reached, `GET /health` still returns 200 and shows the exact state, and the dashboard shows a red banner with the reason.
-6. Open `<BASE_URL>/dashboard`, sign in, and [add your first connection](#add-and-link-your-first-connection).
+6. Open `<BASE_URL>/dashboard` (or `<BASE_URL>/<ADMIN_PATH>/dashboard` if you set [`ADMIN_PATH`](#admin-login-and-optional-admin_path)), sign in, and [add your first connection](#add-and-link-your-first-connection).
 
 No persistent disk is needed. Everything that must survive a redeploy lives in Postgres.
 
@@ -144,7 +144,8 @@ These are the only variables the app reads.
 | `DATABASE_CA_CERT` | no | Provider CA certificate (PEM) for `DATABASE_SSL=verify`. |
 | `ENCRYPTION_KEY` | yes | Encrypts credentials and webhook secrets, and signs the admin login cookie. Refuses to start if missing or weak. **Never change it after first use.** |
 | `ADMIN_USERNAME` | yes | Dashboard login. |
-| `ADMIN_PASSWORD` | yes | Dashboard login. Use a long one. |
+| `ADMIN_PASSWORD` | yes | Dashboard login. Use a long one (12 or more characters); a short or weak one only produces a warning in the logs. |
+| `ADMIN_PATH` | no | Hides the login page and dashboard under a path of your choice, for example `my-private-area`, giving `<BASE_URL>/my-private-area/login`. Any value is accepted. Leave it empty for the plain `/login` and `/dashboard`. |
 | `BASE_URL` | yes | Public URL of this service, used for media links. |
 | `MAX_CONNECTIONS` | no | Maximum number of WhatsApp connections. Default `3`. |
 | `PORT` | no | Default `3000` (Render sets it for you). |
@@ -170,15 +171,25 @@ Store a copy of the key somewhere safe. If it is lost, existing links cannot be 
 
 ## Add and link your first connection
 
-1. Open `<BASE_URL>/dashboard` and sign in.
+1. Open `<BASE_URL>/dashboard` (with `ADMIN_PATH` set, `<BASE_URL>/<ADMIN_PATH>/dashboard`) and sign in.
 2. Go to the **Connections** tab, enter a **name** (for example `main`) and your n8n **webhook URL**, and press **Add connection**.
 3. A card shows the connection's **API key** and **webhook signing secret**. They are shown **once**. Copy both now. (You can issue new ones later with "New API key" and "New signing secret".)
 4. Press **Link** on the connection, enter the phone number with country code (digits only), and press **Generate pairing code**.
 5. On the phone: WhatsApp > Settings > Linked Devices > Link a Device > **Link with phone number instead**, and enter the code.
 6. The page switches to **Connected**. The link is stored encrypted in the database and survives redeploys.
-7. Use **Settings** on the connection to choose which events are forwarded (presence and contact updates are off by default) and whether inbound media is downloaded.
+7. Use **Settings** on the connection to choose which events are forwarded (presence and contact updates are off by default), whether inbound media is downloaded, and the **maximum file size** (default 20 MB, never more than 50 MB). That one limit applies to uploads, URL downloads and inbound media for that connection.
 
 To call the API for that connection, send its key: `X-API-Key: <key>`. The key identifies the connection, so paths such as `/send/text` need no connection name.
+
+---
+
+## Admin login and optional `ADMIN_PATH`
+
+- **Credentials** stay the plain `ADMIN_USERNAME` and `ADMIN_PASSWORD` variables. The password is hashed internally (scrypt) at startup and compared in constant time; it is never logged or returned. A wrong user name and a wrong password give the same message.
+- **Session length is exactly 6 hours** from the moment of sign-in, per device. Activity does not extend it. After 6 hours (or after logging out) the dashboard sends you to the login page with a short "session ended" message. Each sign-in gets its own token. The cookie is `HttpOnly`, `Secure` and `SameSite=Strict`.
+- **Changing `ADMIN_PASSWORD`** (or `ENCRYPTION_KEY`) signs every device out.
+- **Login rate limit.** Each client address may fail 5 times, then is locked out for 15 minutes. On top of that, once more than 10 failures have happened across all addresses within 10 minutes, every login attempt is slowed progressively (up to 10 seconds), so many addresses together cannot guess faster, while the real admin can still sign in. Failures also get a small random delay.
+- **`ADMIN_PATH`** (optional). When set, the login page, dashboard, their files and the sign-in API live under that path and `/login` and `/dashboard` do not exist. When empty they are at `/login` and `/dashboard`. The public root `/` shows only a blank "OK" page either way.
 
 ---
 
@@ -188,6 +199,8 @@ To call the API for that connection, send its key: `X-API-Key: <key>`. The key i
 |---|---|
 | Your n8n workflows | `X-API-Key: <that connection's key>` header on `/send/...`, `/chats/...`, `/status/...`, and so on. Keys in the query string are not accepted. |
 | The dashboard | Admin login cookie, naming the connection in the path: `/sessions/<name>/send/text`, `/sessions/<name>/chats`, and so on. |
+
+Requests made with the dashboard login that change something must also carry a custom header and a matching `Origin`; the dashboard does this itself. API-key requests are not affected.
 
 A key can only ever act on its own connection; using it with another connection's name returns 403. Calling an unscoped path with only the dashboard login returns an error telling you to use `/sessions/<name>/...`.
 
@@ -240,6 +253,8 @@ function verify(rawBody, headers, secret) {
 ```
 
 Failed deliveries are retried 3 times. Redirects are not followed, so use the final URL.
+
+Webhook URLs must be `https://` when `BASE_URL` is https, and must not point to a private, loopback, link-local or cloud-metadata address. This is checked when the URL is saved and again on every delivery. `media.url` in a webhook is a signed link that stops working after 6 hours; download the file promptly.
 
 ### Events
 
