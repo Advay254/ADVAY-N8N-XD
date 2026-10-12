@@ -61,6 +61,14 @@ const STATEMENTS = [
      expires_at    TIMESTAMPTZ NOT NULL,
      updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
    )`,
+
+  // v1.2.0: ban protection counters, known senders and pause state, one row
+  // per connection. New table only; nothing existing is touched.
+  `CREATE TABLE IF NOT EXISTS gw_safety_state (
+     connection_id UUID PRIMARY KEY REFERENCES gw_connections(id) ON DELETE CASCADE,
+     state         JSONB NOT NULL DEFAULT '{}'::jsonb,
+     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+   )`,
 ];
 
 async function applySchema() {

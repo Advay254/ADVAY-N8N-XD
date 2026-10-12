@@ -47,7 +47,16 @@ function defaultSettings() {
     events: EVENT_TYPES.filter(e => !NOISY_EVENTS.includes(e)),
     downloadMedia: true,
     maxMediaMb: setting.DEFAULT_MAX_MEDIA_MB,
+    limitScale: 1,
   };
+}
+
+// Ban protection limits can only be LOWERED per connection: 1 keeps the
+// built-in limits, 0.5 halves them. Anything above 1 is ignored.
+function clampLimitScale(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v <= 0) return 1;
+  return Math.min(1, Math.max(0.1, v));
 }
 
 function clampMediaMb(n) {
@@ -59,12 +68,17 @@ function clampMediaMb(n) {
 // the hard ceiling, so the stored setting can never exceed it.
 function normalizeSettings(raw, base) {
   const start = base || defaultSettings();
-  const out = { events: start.events.slice(), downloadMedia: start.downloadMedia, maxMediaMb: clampMediaMb(start.maxMediaMb || setting.DEFAULT_MAX_MEDIA_MB) };
+  const out = {
+    events: start.events.slice(), downloadMedia: start.downloadMedia,
+    maxMediaMb: clampMediaMb(start.maxMediaMb || setting.DEFAULT_MAX_MEDIA_MB),
+    limitScale: clampLimitScale(start.limitScale),
+  };
   if (raw && typeof raw === 'object') {
     if (Array.isArray(raw.events)) out.events = EVENT_TYPES.filter(e => raw.events.includes(e));
     if (typeof raw.downloadMedia === 'boolean') out.downloadMedia = raw.downloadMedia;
     const mb = Number(raw.maxMediaMb);
     if (raw.maxMediaMb !== undefined && Number.isFinite(mb)) out.maxMediaMb = clampMediaMb(mb);
+    if (raw.limitScale !== undefined) out.limitScale = clampLimitScale(raw.limitScale);
   }
   return out;
 }
@@ -284,13 +298,17 @@ async function deleteConnection(id) {
   return res.rows.length > 0;
 }
 
-async function markLinked(id, phone) {
+// fresh = a number that was just paired (not a reconnect of a linked one). A
+// fresh link restarts the warm-up age, so a new number never inherits the
+// ceiling limits of an older one. A reconnect keeps the original timestamp.
+async function markLinked(id, phone, fresh) {
   await db.query(
     `UPDATE gw_connections
         SET link_state = 'linked', status = 'connected', phone_number = $2,
-            linked_at = COALESCE(linked_at, now()), updated_at = now()
+            linked_at = CASE WHEN $3::boolean THEN now() ELSE COALESCE(linked_at, now()) END,
+            updated_at = now()
       WHERE id = $1`,
-    [id, phone || null],
+    [id, phone || null, !!fresh],
   );
   invalidateRegistry();
 }
