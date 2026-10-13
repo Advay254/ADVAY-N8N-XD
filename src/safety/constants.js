@@ -120,6 +120,43 @@ const BOUNDS = Object.freeze({
 
 const PERSIST_EVERY_MS = 60_000;
 
+// ── Automatic status viewing and liking (v1.2.1) ──────────────────────
+// Hard ceilings and fixed timings of the auto status feature. None of these
+// can be raised from the dashboard or an environment variable; a connection's
+// own settings can only move inside them. The safety engine's own status view
+// and status interaction limits still apply on top of these.
+const AUTO_STATUS = Object.freeze({
+  likeChanceMax:        40,            // percent, ceiling of the like chance setting
+  likeChanceDefault:    20,
+  minDelayMs:           10 * 60_000,   // never view a status earlier than this after it was posted
+  maxDelayDefaultMin:   120,           // longest delay before viewing (minutes), default
+  maxDelayMinMin:       15,            // the longest-delay setting cannot go below this
+  maxDelayMaxMin:       360,           // ... or above this (6 hours)
+  viewGapMs:            Object.freeze([30_000, 180_000]),   // random gap between two automatic views
+  viewsPerHour:         40,
+  viewsPerDay:          300,
+  likesPerDay:          30,
+  likeDelayMs:          Object.freeze([20_000, 120_000]),   // like follows the view after this long
+  likeWindowMs:         20 * 60_000,   // a like not sent this long after the view is dropped
+  likePerPersonMs:      DAY,           // at most one automatic like per person in this window
+  maxAgeMs:             23 * HOUR,     // statuses older than this are never viewed (they expire at 24 hours)
+  minConnectionAgeMs:   3 * DAY,       // the feature only starts working after this age
+  activeStartDefault:   7,
+  activeEndDefault:     23,
+  minWindowHours:       2,
+  windowSlackMs:        45 * 60_000,   // at most this long after the window opens (a random time within)
+  backlogSpreadMs:      Object.freeze([60_000, 20 * 60_000]),   // overdue statuses (offline, restart) are spread over this
+  overdueGraceMs:       120_000,       // later than this past its time a status counts as overdue
+  retryDelaysMs:        Object.freeze([60_000, 5 * 60_000, 20 * 60_000]),  // failed view: growing delays, then failed
+  likeRetryDelaysMs:    Object.freeze([30_000, 2 * 60_000, 8 * 60_000]),
+  keepMs:               48 * HOUR,     // records are kept this long, then deleted
+  ignoreMax:            500,
+  recentMax:            200,
+  receiptsCheckMs:      30 * 60_000,   // how often the read receipts setting is re-read
+  receiptsOffCheckMs:   5 * 60_000,    // ... while it is off
+  maxWakeMs:            30_000,        // the scheduler re-checks at least this often
+});
+
 module.exports = Object.freeze({
   HOUR, DAY,
   WARMUP_SCHEDULE, CEILINGS, FLOOR_FRACTION,
@@ -127,5 +164,5 @@ module.exports = Object.freeze({
   DUPLICATE_WINDOW_MS, BULK_WINDOW_MS, BULK_MAX_RECIPIENTS,
   HTTP_MAX_WAIT_MS, QUEUE_ITEM_TTL_MS, NOT_CONNECTED_RETRY_MS,
   EXISTS_CACHE_MS, EXISTS_NEGATIVE_CACHE_MS, EXISTS_CACHE_MAX, GROUPS_CACHE_MS,
-  HEALTH, RECONNECT, BOUNDS, PERSIST_EVERY_MS,
+  HEALTH, RECONNECT, BOUNDS, PERSIST_EVERY_MS, AUTO_STATUS,
 });

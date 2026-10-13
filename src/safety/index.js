@@ -559,6 +559,7 @@ class Engine {
   }
 
   priorityOf(spec, cls) {
+    if (typeof spec.priority === 'number') return spec.priority;   // background work (automatic status viewing) goes last
     if (spec.action === 'message') return cls === 'reply' ? 0 : cls === 'first' ? 3 : 1;
     if (spec.action === 'statusPost' || spec.action === 'groupCreate' || spec.action === 'groupAdd' || spec.action === 'groupRemove') return 2;
     return 1;
@@ -660,6 +661,9 @@ class Engine {
     let wake = Infinity;
     let chosen = null;
     for (const job of order) {
+      // Background work never goes ahead of anything else waiting in this lane,
+      // not even while a reply is only waiting for its human-like gap.
+      if (job.spec.background && lane.jobs.some(j => !j.spec.background)) continue;
       let r;
       try { r = this.checkReady(job, now, false); }
       catch (err) { this.failJob(lane, job, err); continue; }
@@ -996,6 +1000,22 @@ function knownJids(connId, max) {
 function cachedExists(connId, jid) { return get(connId).cachedExists(jid); }
 function cacheExists(connId, jid, exists) { get(connId).cacheExists(jid, exists); }
 
+// What the auto status feature needs to know: is this connection paused or
+// slowed down by the engine, and how old is it.
+function autoState(connId) {
+  const e = engines.get(connId);
+  if (!e) return { paused: false, pausedUntil: null, slow: false };
+  const now = Date.now();
+  e.checkResume(now);
+  const paused = !!(e.pause && e.pause.until > now);
+  const h = e.health(now);
+  return { paused, pausedUntil: paused ? e.pause.until : null, slow: !paused && h.slowFactor > 1 };
+}
+function connectionAge(connId) {
+  const a = get(connId).age();
+  return { linkedAt: a.linkedAt, established: a.established };
+}
+
 // What GET /safety returns.
 function describe(connId) {
   const e = get(connId);
@@ -1072,6 +1092,16 @@ function describeConstants() {
     replyWindowHours: C.REPLY_WINDOW_MS / C.HOUR,
     duplicateWindowSeconds: C.DUPLICATE_WINDOW_MS / 1000,
     bulkRule: { distinctNewRecipients: C.BULK_MAX_RECIPIENTS, windowMinutes: C.BULK_WINDOW_MS / 60000 },
+    autoStatus: {
+      likeChanceMax: C.AUTO_STATUS.likeChanceMax,
+      shortestViewDelayMinutes: C.AUTO_STATUS.minDelayMs / 60_000,
+      viewGapSeconds: C.AUTO_STATUS.viewGapMs.map(x => x / 1000),
+      viewsPerHour: C.AUTO_STATUS.viewsPerHour,
+      viewsPerDay: C.AUTO_STATUS.viewsPerDay,
+      likesPerDay: C.AUTO_STATUS.likesPerDay,
+      likeDelaySeconds: C.AUTO_STATUS.likeDelayMs.map(x => x / 1000),
+      minConnectionAgeDays: C.AUTO_STATUS.minConnectionAgeMs / C.DAY,
+    },
     requestWaitSeconds: C.HTTP_MAX_WAIT_MS / 1000,
     queueItemTtlMinutes: C.QUEUE_ITEM_TTL_MS / 60000,
     numberExistsCacheDays: C.EXISTS_CACHE_MS / C.DAY,
@@ -1084,7 +1114,7 @@ function describeConstants() {
 module.exports = {
   SafetyRejection, configure, attach, drop, submit, precheck, waitFor, queuedInfo, getJob,
   guard, noteInbound, noteKnown, noteDisconnect, noteConnected, onFreshLink, isConnectBlocked,
-  knownJids, cachedExists, cacheExists, describe, describeConstants, flushAll,
+  knownJids, cachedExists, cacheExists, describe, describeConstants, flushAll, autoState, connectionAge,
   // exposed for tests
   _internals: { Engine, get, computeLimits, stageFor, ACTIONS, BUCKETS, fitsAt, countWithin, engines },
 };
