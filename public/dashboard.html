@@ -121,6 +121,7 @@
   .db-banner{ display:none; margin-bottom:18px; padding:12px 14px; border-radius:var(--radius-sm); font-size:13px; line-height:1.5;
     background:var(--danger-dim); border:1px solid rgba(229,72,77,.35); color:var(--danger); }
   .db-banner.warn{ background:rgba(229,166,77,.12); border-color:rgba(229,166,77,.4); color:var(--warn); }
+  .input-wrap textarea{ background:transparent; border:none; outline:none; color:var(--paper); font-size:15px; width:100%; padding:12px 14px; font-family:var(--f-body); resize:vertical; min-height:84px; }
   .check-row{ display:flex; align-items:center; gap:10px; font-size:13px; color:var(--paper); padding:6px 0; }
   .check-row input{ width:16px; height:16px; accent-color:var(--signal); }
   .check-row .tag{ font-family:var(--f-mono); font-size:11px; color:var(--mute-2); }
@@ -251,6 +252,31 @@
             <div class="input-wrap"><input type="number" id="connSettingsMaxMb" min="1" max="50" step="1" inputmode="numeric"/></div>
           </div>
           <button class="btn btn-privilege" id="connSettingsSaveBtn" style="margin-top:16px;">Save settings</button>
+        </div>
+
+        <div class="card pane" id="autoStatusCard" style="margin-top:16px;">
+          <div class="eyebrow" style="margin-bottom:6px;">Auto status</div>
+          <p style="color:var(--mute);font-size:13px;margin-bottom:12px;">Views the statuses of your contacts some time after they post, and sometimes likes them, like a person casually watching. Off by default.</p>
+          <div class="check-row"><input type="checkbox" id="asView"/><label for="asView">View statuses automatically</label></div>
+          <div class="check-row"><input type="checkbox" id="asLike"/><label for="asLike">Like some of the statuses that were viewed (needs automatic viewing)</label></div>
+          <div class="alert err" id="asReceiptsWarn" style="display:none;padding:12px 14px;border-radius:10px;background:var(--danger-dim);border:1px solid rgba(229,72,77,.35);color:var(--danger);font-size:13px;margin:10px 0;"></div>
+          <div class="row2" style="margin-top:10px;">
+            <div class="field"><label for="asChance">Like chance (percent, 0 to <span id="asChanceMax">40</span>)</label>
+              <div class="input-wrap"><input type="number" id="asChance" min="0" max="40" step="1" inputmode="numeric"/></div></div>
+            <div class="field"><label for="asDelay">Longest delay before viewing (minutes, <span id="asDelayMin">15</span> to <span id="asDelayMax">360</span>; never under 10 minutes after the post)</label>
+              <div class="input-wrap"><input type="number" id="asDelay" min="15" max="360" step="1" inputmode="numeric"/></div></div>
+            <div class="field"><label for="asStart">Active from (hour, 0 to 23)</label>
+              <div class="input-wrap"><input type="number" id="asStart" min="0" max="23" step="1" inputmode="numeric"/></div></div>
+            <div class="field"><label for="asEnd">Active until (hour, 1 to 24)</label>
+              <div class="input-wrap"><input type="number" id="asEnd" min="1" max="24" step="1" inputmode="numeric"/></div></div>
+          </div>
+          <div class="field" style="margin-top:14px;"><label for="asTz">Timezone</label>
+            <div class="input-wrap"><input type="text" id="asTz" placeholder="Africa/Nairobi" autocapitalize="none"/></div></div>
+          <div class="field" style="margin-top:14px;"><label for="asIgnore">Ignore list (one phone number per line, with country code)</label>
+            <div class="input-wrap"><textarea id="asIgnore" placeholder="1234567890"></textarea></div></div>
+          <button class="btn btn-privilege" id="asSaveBtn" style="margin-top:16px;">Save auto status</button>
+          <div class="k" style="font-size:13px;color:var(--mute);font-weight:600;margin:18px 0 4px;">Status</div>
+          <div id="asSummary" style="font-size:13px;color:var(--paper);line-height:1.6;">Loading…</div>
         </div>
       </div>
 
