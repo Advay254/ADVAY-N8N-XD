@@ -80,8 +80,7 @@ const setting = {
   ADMIN_SESSION_HOURS:  6,      // fixed admin login lifetime, not extended by activity
   DEFAULT_MAX_MEDIA_MB: 20,     // default for each connection's "maximum file size" setting
   HARD_MAX_MEDIA_MB:    50,     // ceiling the per-connection setting can never exceed
-  MEDIA_LINK_TTL_SEC:   6 * 3600, // signed inbound-media links expire after this
-  MEDIA_CLEANUP_HOURS:  12,     // downloaded inbound media is deleted after this
+  MEDIA_LINK_TTL_SEC:   7 * 60, // signed inbound-media links expire after this, and the file is deleted at the same moment
   WEBHOOK_RETRIES:      3,      // delivery attempts per event
   WEBHOOK_TIMEOUT_MS:   10_000,
   WEBHOOK_QUEUE_MAX:    500,    // per connection; oldest events are dropped beyond this

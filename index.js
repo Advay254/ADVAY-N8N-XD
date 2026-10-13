@@ -80,7 +80,7 @@ function buildApp() {
 
   // ── Admin: login page, dashboard, static files, auth API ─────────
   const admin = express.Router();
-  admin.use('/assets', express.static(path.join(PUBLIC_DIR, 'assets'), { index: false, dotfiles: 'ignore', maxAge: '1h' }));
+  admin.use('/assets', express.static(path.join(PUBLIC_DIR, 'assets'), { index: false, dotfiles: 'ignore', maxAge: 0, etag: true, lastModified: true }));
   admin.use('/auth', require('./src/routes/auth'));
   admin.use('/', require('./src/routes/pages'));
   app.use(mountAtAdminBase(admin));

@@ -27,7 +27,7 @@ The public root path `/` serves the landing page. It does not link to the login 
 
 ## Database setup
 
-The tables (`gw_` prefix) are created automatically on boot inside one transaction guarded by a Postgres advisory lock. There is no SQL to run by hand. Every change in a new version is additive (new tables and columns only). Version 1.2.0 added the table `gw_safety_state`. Version 1.2.1 adds the table `gw_auto_status` and one column, `auto_status`, on `gw_connections` (empty by default, which means everything off).
+The tables (`gw_` prefix) are created automatically on boot inside one transaction guarded by a Postgres advisory lock. There is no SQL to run by hand. Every change in a new version is additive (new tables and columns only). Version 1.2.0 added the table `gw_safety_state`. Version 1.2.1 adds the table `gw_auto_status` and one column, `auto_status`, on `gw_connections` (empty by default, which means everything off). Version 1.2.2 adds the small table `gw_auto_actions` (a ledger of views and likes used for the daily limits).
 
 TLS is controlled only by `DATABASE_SSL`. Any `sslmode=` in the connection string is removed, because it would silently override the setting.
 
@@ -332,18 +332,18 @@ How it behaves:
 - A deleted status is never viewed. Its pending view and like are cancelled when the deletion arrives, and it is checked again right before the view is sent. Statuses older than 23 hours, your own statuses, ignored numbers and non-post messages are skipped.
 - Outside the active hours nothing is viewed or liked; items move to a random time shortly after the next window opens.
 - After downtime, a pause, a reconnect or a restart, overdue items get new random times in a spread, never a burst.
-- The feature only starts working once the connection is more than 3 days old (older connections start at once). The summary says so.
+- Status viewing starts as soon as the number is connected and the feature is switched on. There is no waiting period.
 - Every view and like goes through the safety engine at the lowest priority, behind replies and manual actions. If the engine slows down or pauses the connection, the feature waits.
 - Read receipts are never changed. While they are off on the account, views and likes would not be visible to the other person (turning them on also turns on blue ticks in chats), so the feature stays inactive and the summary and dashboard say why.
 - A like only follows a successful automatic view, is rolled once per viewed status, is sent 20 to 120 seconds after the view, only while still within the active hours, and at most one per person per 24 hours.
 - Failed views are retried 3 times with growing delays (about 1, 5 and 20 minutes), then marked failed, without holding up the others.
-- The schedule is stored in the table `gw_auto_status` for 48 hours, survives restarts and redeploys, and only the instance that holds the connection's lease runs it.
+- The schedule is stored in the table `gw_auto_status` for 25 hours at most (counted from when the status was posted; a purge runs every 10 minutes), survives restarts and redeploys, and only the instance that holds the connection's lease runs it.
 
 | Method | Endpoint | Notes |
 |---|---|---|
 | GET | `/autostatus/settings` | Current settings and the hard ceilings |
 | PUT | `/autostatus/settings` | Any of the settings above; unknown keys and out-of-range values are refused with `400` |
-| GET | `/autostatus/summary` | `active`, `reason` (`off`, `too_new`, `read_receipts_off`, `paused`, `not_connected`, `outside_hours`), `today` (views, likes, skipped, failed), `pending`, `nextActionAt`, `readReceipts` |
+| GET | `/autostatus/summary` | `active`, `reason` (`off`, `read_receipts_off`, `paused`, `not_connected`, `outside_hours`), `today` (views, likes, skipped, failed), `pending`, `nextActionAt`, `readReceipts` |
 | GET | `/autostatus/recent` | Recent automatic actions, newest first (`?limit=50`, at most 200) |
 
 These routes use the same authentication as the others (the connection key, or the dashboard login under `/sessions/:name/autostatus/...`). Automatic actions also appear in `/activity`.
@@ -389,7 +389,7 @@ Every event is sent to the connection's own webhook URL:
 
 Delivery never blocks message handling. Each connection has its own small queue (at most 500 waiting events; the oldest are dropped beyond that). Several deliveries run at once, so events can arrive slightly out of order; use `timestamp` and `X-ADVIX-Delivery` if order or duplicates matter. A failed delivery is retried up to 3 times with exponential backoff and random jitter, without holding up other events. After repeated failures a circuit breaker stops contacting a dead receiver for a while (30 seconds, doubling up to 10 minutes) and then probes it with a single request. Redirects are not followed, so use the final URL.
 
-Webhook URLs must be `https://` when `BASE_URL` is https, and must not point to a private, loopback, link-local or cloud-metadata address. This is checked when the URL is saved and again on every delivery. `media.url` is a signed link that stops working after 6 hours.
+Webhook URLs must be `https://` when `BASE_URL` is https, and must not point to a private, loopback, link-local or cloud-metadata address. This is checked when the URL is saved and again on every delivery. `media.url` is a signed link that stops working after 7 minutes. The file itself is deleted after 7 minutes, and an expired or deleted link answers `410` with the error `File expired and deleted. Media is kept for 7 minutes after it is received.`.
 
 ### Verifying the signature
 
@@ -550,3 +550,10 @@ Take the number as you would save it with a country code, then delete the `+`. A
 Simple (many numbers, one gateway, no bloat). Disk-free (nothing important lives on disk). Link-durable (encrypted Postgres storage so links survive redeploys). Careful (limits that protect the number without making automation impractical). Free-tier friendly (Render, Aiven, Supabase).
 
 Open a GitHub issue or discussion for questions and ideas.
+
+
+## Data retention
+
+- WhatsApp events (messages, statuses, activity, the auto status schedule and its action ledger) are never kept longer than 25 hours, in memory or in the database.
+- Downloaded media is deleted 7 minutes after it is received.
+- Only connections, settings and the known-sender list are persistent.
