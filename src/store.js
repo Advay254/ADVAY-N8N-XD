@@ -10,7 +10,7 @@
 // Every collection evicts its oldest entries when it reaches its bound, so a
 // busy account cannot grow memory without limit.
 
-const { BOUNDS } = require('./safety/constants');
+const { BOUNDS, EVENT_RETENTION_MS } = require('./safety/constants');
 const jids = require('./jids');
 
 const MAX_MESSAGE_CHATS     = 200;    // chats that keep recent messages
@@ -21,6 +21,7 @@ const MAX_CHATS             = 2_000;
 const MAX_LID_MAP           = 5_000;
 
 const conns = new Map(); // connection id -> bucket
+const stamps = new WeakMap(); // message object -> time it was stored
 
 function bucket(connId) {
   let b = conns.get(connId);
@@ -53,6 +54,7 @@ function storeMessage(jid, message, connId) {
   let chat = b.messages.get(jid);
   if (!chat) chat = new Map();
   const had = chat.has(message.key.id);
+  if (message && typeof message === 'object') stamps.set(message, Date.now());
   chat.set(message.key.id, message);
   if (!had) b.messageCount += 1;
   touch(b.messages, jid, chat);
@@ -192,11 +194,31 @@ function bindToSock(sock, connId) {
 
 function purgeConnection(connId) { conns.delete(connId); }
 
+// Nothing that came from WhatsApp events is kept longer than the retention
+// limit (25 hours). Contacts, chats and phone/lid pairs are address-book data,
+// not events, and stay bounded by count only.
+function pruneOld(now) {
+  const cutoff = (now || Date.now()) - EVENT_RETENTION_MS;
+  for (const b of conns.values()) {
+    b.statuses = b.statuses.filter(s => (s.receivedAt || 0) >= cutoff || !s.receivedAt);
+    b.activity = b.activity.filter(a => (a.at || 0) >= cutoff);
+    for (const [jid, chat] of b.messages) {
+      for (const [id, m] of chat) {
+        const t = stamps.get(m);
+        if (t !== undefined && t < cutoff) { chat.delete(id); b.messageCount -= 1; }
+      }
+      if (chat.size === 0) b.messages.delete(jid);
+    }
+  }
+}
+const pruneTimer = setInterval(() => pruneOld(), 10 * 60_000);
+if (pruneTimer.unref) pruneTimer.unref();
+
 module.exports = {
   storeMessage, getMessage, getMessages,
   storeContact, getContact, getAllContacts,
   storeChat, getChat, getAllChats,
   setLidPn, pnForLid, lidForPn,
   addStatus, listStatuses, addActivity, listActivity, statusAudience,
-  bindToSock, purgeConnection,
+  bindToSock, purgeConnection, pruneOld,
 };

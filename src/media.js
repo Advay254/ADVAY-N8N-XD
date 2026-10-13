@@ -14,7 +14,9 @@
 //             and never fetches a URL itself.
 //   Uploads   uploadSingleFile() is multipart handling whose size limit is the
 //             connection's own setting.
-//   Cleanup   Old files are deleted on a schedule.
+//   Cleanup   Every inbound file is deleted 7 minutes after it was received and
+//             its link stops working then (answering 410 "expired and deleted"):
+//             unused media is never kept, so nothing piles up on the disk.
 
 const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 const fs     = require('fs');
@@ -26,6 +28,7 @@ const { pipeline }  = require('stream/promises');
 const multer = require('multer');
 
 const setting   = require('../setting');
+const { MEDIA_KEEP_MS } = require('./safety/constants');
 const log       = require('./log');
 const appCrypto = require('./crypto');
 const { safeRequest } = require('./safeFetch');
@@ -77,13 +80,18 @@ function signedUrl(name) {
   return `${setting.BASE_URL}/media/${name}?exp=${exp}&sig=${sign(name, exp)}`;
 }
 
-function verifyLink(name, expRaw, sigRaw) {
-  if (!NAME_PATTERN.test(name)) return false;
+// 'invalid' (not a link this server made), 'expired' (genuine but past its time), 'ok'.
+function checkLink(name, expRaw, sigRaw) {
+  if (!NAME_PATTERN.test(name)) return 'invalid';
   const exp = Number(expRaw);
-  if (!Number.isInteger(exp) || exp * 1000 < Date.now()) return false;
-  if (typeof sigRaw !== 'string' || !/^[a-f0-9]{64}$/.test(sigRaw)) return false;
-  return crypto.timingSafeEqual(Buffer.from(sigRaw, 'hex'), Buffer.from(sign(name, exp), 'hex'));
+  if (!Number.isInteger(exp)) return 'invalid';
+  if (typeof sigRaw !== 'string' || !/^[a-f0-9]{64}$/.test(sigRaw)) return 'invalid';
+  if (!crypto.timingSafeEqual(Buffer.from(sigRaw, 'hex'), Buffer.from(sign(name, exp), 'hex'))) return 'invalid';
+  return exp * 1000 < Date.now() ? 'expired' : 'ok';
 }
+const verifyLink = (name, expRaw, sigRaw) => checkLink(name, expRaw, sigRaw) === 'ok';
+
+const EXPIRED_BODY = { success: false, error: 'File expired and deleted. Media is kept for 7 minutes after it is received.' };
 
 const SERVE_TYPES = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp',
@@ -93,9 +101,12 @@ const SERVE_TYPES = {
 // GET /media/:name
 async function serveMedia(req, res) {
   const { name } = req.params;
-  if (!verifyLink(name, req.query.exp, req.query.sig)) return res.status(404).end();
+  const state = checkLink(name, req.query.exp, req.query.sig);
+  if (state === 'invalid') return res.status(404).end();
+  // A genuine link that is past its time, or whose file is already gone, says so.
+  if (state === 'expired') return res.status(410).json(EXPIRED_BODY);
   const file = path.join(MEDIA_DIR, name);
-  try { await fsp.access(file, fs.constants.R_OK); } catch { return res.status(404).end(); }
+  try { await fsp.access(file, fs.constants.R_OK); } catch { return res.status(410).json(EXPIRED_BODY); }
   const ext = name.split('.').pop();
   res.set({
     'Content-Type': SERVE_TYPES[ext] || 'application/octet-stream',
@@ -105,7 +116,7 @@ async function serveMedia(req, res) {
     'Cache-Control': 'private, no-store',
     'Cross-Origin-Resource-Policy': 'cross-origin',
   });
-  res.sendFile(file, { dotfiles: 'deny' }, (err) => { if (err && !res.headersSent) res.status(404).end(); });
+  res.sendFile(file, { dotfiles: 'deny' }, (err) => { if (err && !res.headersSent) res.status(410).json(EXPIRED_BODY); });
 }
 
 // ── Inbound download ──────────────────────────────────────────────────
@@ -178,6 +189,9 @@ async function downloadMedia(message, maxBytes) {
     await pipeline(source, limitStream(maxBytes), fs.createWriteStream(tmpPath, { mode: 0o600 }));
     await fsp.rename(tmpPath, finalPath);
     const { size } = await fsp.stat(finalPath);
+    // Deleted 7 minutes after it arrived (the sweeper below is the backstop after a restart).
+    const t = setTimeout(() => { fsp.unlink(finalPath).catch(() => {}); }, MEDIA_KEEP_MS);
+    if (t.unref) t.unref();
 
     let base64;
     if (dlType === 'image' && size < 2 * 1024 * 1024) {
@@ -255,7 +269,8 @@ function uploadSingleFile(req, res, next) {
 }
 
 // ── Cleanup ───────────────────────────────────────────────────────────
-async function cleanupOldMedia(maxAgeHours = setting.MEDIA_CLEANUP_HOURS) {
+// Everything older than 7 minutes (partial downloads included) is deleted.
+async function cleanupOldMedia(maxAgeMs = MEDIA_KEEP_MS) {
   try {
     const files = await fsp.readdir(MEDIA_DIR);
     const now = Date.now();
@@ -263,19 +278,19 @@ async function cleanupOldMedia(maxAgeHours = setting.MEDIA_CLEANUP_HOURS) {
     for (const file of files) {
       if (file === '.gitkeep') continue;
       const fp = path.join(MEDIA_DIR, file);
-      const stats = await fsp.stat(fp);
-      const ageLimit = file.endsWith('.part') ? 60 * 60 * 1000 : maxAgeHours * 60 * 60 * 1000;
-      if (now - stats.mtimeMs > ageLimit) { await fsp.unlink(fp); cleaned++; }
+      let stats;
+      try { stats = await fsp.stat(fp); } catch { continue; }
+      if (now - stats.mtimeMs > maxAgeMs) { await fsp.unlink(fp).catch(() => {}); cleaned++; }
     }
-    if (cleaned > 0) log.info(`Cleaned ${cleaned} old media file(s).`);
+    if (cleaned > 0) log.info(`Deleted ${cleaned} expired media file(s).`);
   } catch (e) { log.warn('Media cleanup error', { message: e.message }); }
 }
 
-const cleanupTimer = setInterval(() => cleanupOldMedia(), 15 * 60 * 1000);
+const cleanupTimer = setInterval(() => cleanupOldMedia(), 60 * 1000);
 if (cleanupTimer.unref) cleanupTimer.unref();
 cleanupOldMedia();
 
 module.exports = {
   downloadMedia, fetchUrlMedia, uploadSingleFile, serveMedia, cleanupOldMedia,
-  signedUrl, verifyLink, withMediaSlot, MEDIA_DIR,
+  signedUrl, verifyLink, checkLink, withMediaSlot, MEDIA_DIR,
 };
