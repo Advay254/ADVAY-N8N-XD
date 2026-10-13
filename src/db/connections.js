@@ -18,17 +18,23 @@ const appCrypto = require('../crypto');
 const setting = require('../../setting');
 const log     = require('../log');
 
+const autoSettings = require('../autostatus/settings');
+
 const EVENT_TYPES = [
   'message.received', 'message.status', 'message.reaction', 'message.deleted',
   'message.edited', 'status.received', 'group.participants.update', 'group.updated',
   'call.received', 'contact.updated', 'presence.update',
+  'status.auto_viewed', 'status.auto_liked',
 ];
+// Event types added after v1.2.0. A connection saved before they existed has
+// them switched on (default on) until its events list is saved again.
+const NEW_EVENTS = ['status.auto_viewed', 'status.auto_liked'];
 const NOISY_EVENTS = ['presence.update', 'contact.updated'];
 const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{1,31}$/;
 const CREATE_LOCK_KEY = '7348291650318473';
 
 const COLS = `id, name, webhook_url, api_key_hash, phone_number, status, link_state,
-              linked_at, settings, created_at, updated_at`;
+              linked_at, settings, auto_status, created_at, updated_at`;
 
 // Messages from coded() are written for the caller and are safe to return.
 function coded(code, message, status) {
@@ -48,6 +54,7 @@ function defaultSettings() {
     downloadMedia: true,
     maxMediaMb: setting.DEFAULT_MAX_MEDIA_MB,
     limitScale: 1,
+    autoEventsSeen: true,
   };
 }
 
@@ -72,9 +79,13 @@ function normalizeSettings(raw, base) {
     events: start.events.slice(), downloadMedia: start.downloadMedia,
     maxMediaMb: clampMediaMb(start.maxMediaMb || setting.DEFAULT_MAX_MEDIA_MB),
     limitScale: clampLimitScale(start.limitScale),
+    autoEventsSeen: start.autoEventsSeen === true,
   };
   if (raw && typeof raw === 'object') {
-    if (Array.isArray(raw.events)) out.events = EVENT_TYPES.filter(e => raw.events.includes(e));
+    if (raw.autoEventsSeen === true) out.autoEventsSeen = true;
+    if (Array.isArray(raw.events)) {
+      out.events = EVENT_TYPES.filter(e => raw.events.includes(e) || (raw.autoEventsSeen !== true && NEW_EVENTS.includes(e)));
+    }
     if (typeof raw.downloadMedia === 'boolean') out.downloadMedia = raw.downloadMedia;
     const mb = Number(raw.maxMediaMb);
     if (raw.maxMediaMb !== undefined && Number.isFinite(mb)) out.maxMediaMb = clampMediaMb(mb);
@@ -102,6 +113,7 @@ function mapRow(r) {
     linkState: r.link_state,
     linkedAt: r.linked_at || null,
     settings: normalizeSettings(r.settings),
+    autoStatus: autoSettings.normalize(r.auto_status),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -109,6 +121,7 @@ function mapRow(r) {
 
 // What the dashboard may see. Never includes the key hash.
 function publicView(row) {
+  const { autoEventsSeen, ...settings } = row.settings;   // internal marker, not part of the response
   return {
     id: row.id,
     name: row.name,
@@ -116,7 +129,7 @@ function publicView(row) {
     phoneNumber: row.phoneNumber,
     linkState: row.linkState,
     linkedAt: row.linkedAt,
-    settings: row.settings,
+    settings,
     createdAt: row.createdAt,
   };
 }
@@ -217,7 +230,7 @@ async function createConnection({ name, webhookUrl, settings }) {
   const apiKey        = appCrypto.generateApiKey();
   const signingSecret = appCrypto.generateSigningSecret();
   const secretEnc     = appCrypto.encrypt(signingSecret, `gw|webhook-secret|${id}`);
-  const cfg           = normalizeSettings(settings);
+  const cfg           = normalizeSettings(settings && { ...settings, autoEventsSeen: true });
 
   let row;
   try {
@@ -247,7 +260,7 @@ async function updateConnection(id, { webhookUrl, settings }) {
   const current = await getConnection(id);
   if (!current) return null;
   const nextUrl = webhookUrl === undefined ? current.webhookUrl : webhookUrl;
-  const nextSettings = settings === undefined ? current.settings : normalizeSettings(settings, current.settings);
+  const nextSettings = settings === undefined ? current.settings : normalizeSettings({ ...settings, autoEventsSeen: true }, current.settings);
   const res = await db.query(
     `UPDATE gw_connections SET webhook_url = $2, settings = $3::jsonb, updated_at = now()
      WHERE id = $1 RETURNING ${COLS}`,
@@ -323,6 +336,18 @@ async function markUnlinked(id) {
   invalidateRegistry();
 }
 
+// Auto status settings live in their own column. The in-memory registry row is
+// updated at once so the scheduler sees a change without waiting for a refresh.
+async function updateAutoStatus(id, next) {
+  const clean = autoSettings.normalize(next);
+  const res = await db.query('UPDATE gw_connections SET auto_status = $2::jsonb WHERE id = $1 RETURNING id', [id, JSON.stringify(clean)]);
+  if (!res.rows.length) return null;
+  const r = registry.rows.find(x => x.id === id);
+  if (r) r.autoStatus = clean;
+  invalidateRegistry();
+  return clean;
+}
+
 async function setStatus(id, status) {
   await db.query('UPDATE gw_connections SET status = $2, updated_at = now() WHERE id = $1', [id, status]);
 }
@@ -334,5 +359,5 @@ module.exports = {
   resolveByApiKey, resolveByName, peek, invalidateRegistry,
   listConnections, getConnection, createConnection, updateConnection,
   rotateApiKey, rotateWebhookSecret, getWebhookSecret, deleteConnection,
-  markLinked, markUnlinked, setStatus,
+  markLinked, markUnlinked, setStatus, updateAutoStatus,
 };

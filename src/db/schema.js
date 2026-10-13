@@ -69,6 +69,34 @@ const STATEMENTS = [
      state         JSONB NOT NULL DEFAULT '{}'::jsonb,
      updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
    )`,
+
+  // v1.2.1: automatic status viewing and liking. A new column with a safe
+  // default (empty means every setting at its default, which is OFF) and one
+  // new table for the schedule. Nothing existing is changed.
+  `ALTER TABLE gw_connections ADD COLUMN IF NOT EXISTS auto_status JSONB NOT NULL DEFAULT '{}'::jsonb`,
+
+  `CREATE TABLE IF NOT EXISTS gw_auto_status (
+     connection_id UUID NOT NULL REFERENCES gw_connections(id) ON DELETE CASCADE,
+     status_id     TEXT NOT NULL,
+     poster        TEXT NOT NULL,
+     poster_phone  TEXT,
+     posted_at     TIMESTAMPTZ NOT NULL,
+     due_at        TIMESTAMPTZ NOT NULL,
+     state         TEXT NOT NULL DEFAULT 'pending'
+                   CHECK (state IN ('pending', 'viewed', 'liked', 'skipped', 'cancelled', 'failed')),
+     reason        TEXT,
+     like_decision BOOLEAN,
+     like_due_at   TIMESTAMPTZ,
+     viewed_at     TIMESTAMPTZ,
+     liked_at      TIMESTAMPTZ,
+     attempts      INTEGER NOT NULL DEFAULT 0,
+     like_attempts INTEGER NOT NULL DEFAULT 0,
+     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+     PRIMARY KEY (connection_id, status_id)
+   )`,
+
+  `CREATE INDEX IF NOT EXISTS gw_auto_status_posted_idx ON gw_auto_status (connection_id, posted_at)`,
 ];
 
 async function applySchema() {
