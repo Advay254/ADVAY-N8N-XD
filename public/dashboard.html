@@ -275,6 +275,7 @@
           <div class="field" style="margin-top:14px;"><label for="asIgnore">Ignore list (one phone number per line, with country code)</label>
             <div class="input-wrap"><textarea id="asIgnore" placeholder="1234567890"></textarea></div></div>
           <button class="btn btn-privilege" id="asSaveBtn" style="margin-top:16px;">Save auto status</button>
+          <div id="asSaveMsg" role="status" style="margin-top:10px;font-size:13px;min-height:18px;"></div>
           <div class="k" style="font-size:13px;color:var(--mute);font-weight:600;margin:18px 0 4px;">Status</div>
           <div id="asSummary" style="font-size:13px;color:var(--paper);line-height:1.6;">Loading…</div>
         </div>
@@ -462,10 +463,10 @@
   <a data-tab="settings"><i data-icon="settings"></i>Settings</a>
 </nav>
 
-<script src="/assets/js/icons.js"></script>
-<script src="/assets/js/toast.js"></script>
-<script src="/assets/js/docs-data.js"></script>
-<script src="/assets/js/dashboard.js"></script>
+<script src="/assets/js/icons.js?v=1.2.2"></script>
+<script src="/assets/js/toast.js?v=1.2.2"></script>
+<script src="/assets/js/docs-data.js?v=1.2.2"></script>
+<script src="/assets/js/dashboard.js?v=1.2.2"></script>
 
 <!-- [PATCH] Buy Me a Coffee — persistent across every dashboard tab since
      this is one shell page; the widget itself is a bottom-right floating
