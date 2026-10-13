@@ -368,6 +368,7 @@ function openSettings(name) {
     return `<label class="check-row"><input type="checkbox" data-ev="${escapeHtml(ev)}"${c.settings.events.includes(ev) ? ' checked' : ''}/><span class="mono" style="font-size:12.5px;">${escapeHtml(ev)}</span>${noisy}</label>`;
   }).join('');
   showView('settings');
+  loadAutoStatus(name);
 }
 document.getElementById('settingsBackBtn').addEventListener('click', () => { showSessionsList(); loadSessions(); });
 document.getElementById('connSettingsSaveBtn').addEventListener('click', (e) => withLoading(e.currentTarget, async () => {
@@ -382,6 +383,89 @@ document.getElementById('connSettingsSaveBtn').addEventListener('click', (e) => 
   });
   advixToast(d.success ? 'Settings saved.' : (d.error || 'Failed.'), d.success ? 'ok' : 'err');
   if (d.success) { showSessionsList(); loadSessions(); }
+}, 'Saving…'));
+
+// ── Auto status (inside the connection settings) ────────────────────
+function autoStatusUrl(name, suffix) { return `/sessions/${encodeURIComponent(name)}/autostatus${suffix}`; }
+let autoStatusSaved = null;   // the settings as last loaded from the server
+
+function fmtWhen(iso) {
+  if (!iso) return 'none';
+  const d = new Date(iso);
+  return isNaN(d) ? 'none' : d.toLocaleString();
+}
+
+function renderAutoSummary(d) {
+  const el = document.getElementById('asSummary');
+  const warn = document.getElementById('asReceiptsWarn');
+  if (!d || !d.success) { el.textContent = (d && d.error) || 'Could not load the status.'; warn.style.display = 'none'; return; }
+  const lines = [];
+  lines.push(d.active
+    ? 'Active: yes. Statuses are being viewed automatically.'
+    : `Active: no. ${d.reason ? d.reason.text : ''}`);
+  lines.push(`Today: ${d.today.views} viewed, ${d.today.likes} liked, ${d.today.skipped} skipped, ${d.today.failed} failed.`);
+  lines.push(`Waiting: ${d.pending} to view${d.likesWaiting ? `, ${d.likesWaiting} like${d.likesWaiting === 1 ? '' : 's'} waiting` : ''}.`);
+  lines.push(`Next action: ${fmtWhen(d.nextActionAt)}.`);
+  el.innerHTML = lines.map(l => `<div>${escapeHtml(l)}</div>`).join('');
+  if (d.readReceiptsWarning) { warn.textContent = d.readReceiptsWarning; warn.style.display = 'block'; }
+  else warn.style.display = 'none';
+}
+
+async function loadAutoStatus(name) {
+  document.getElementById('asSummary').textContent = 'Loading…';
+  document.getElementById('asReceiptsWarn').style.display = 'none';
+  const d = await api(autoStatusUrl(name, '/summary'));
+  if (settingsConn !== name) return;
+  if (!d.success) { renderAutoSummary(d); return; }
+  const s = d.settings, c = d.ceilings;
+  autoStatusSaved = s;
+  document.getElementById('asView').checked = !!s.autoView;
+  document.getElementById('asLike').checked = !!s.autoLike;
+  document.getElementById('asChance').value = s.likeChance;
+  document.getElementById('asChance').max = c.likeChanceMax;
+  document.getElementById('asChanceMax').textContent = c.likeChanceMax;
+  document.getElementById('asDelay').value = s.maxDelayMinutes;
+  document.getElementById('asDelay').min = c.longestDelayMinMinutes;
+  document.getElementById('asDelay').max = c.longestDelayMaxMinutes;
+  document.getElementById('asDelayMin').textContent = c.longestDelayMinMinutes;
+  document.getElementById('asDelayMax').textContent = c.longestDelayMaxMinutes;
+  document.getElementById('asStart').value = s.activeStartHour;
+  document.getElementById('asEnd').value = s.activeEndHour;
+  document.getElementById('asTz').value = s.timezone;
+  document.getElementById('asIgnore').value = (s.ignore || []).join('\n');
+  renderAutoSummary(d);
+}
+
+function browserTimezone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
+}
+
+// First time the feature is switched on, fill in the browser's timezone.
+document.getElementById('asView').addEventListener('change', (e) => {
+  if (e.target.checked && autoStatusSaved && !autoStatusSaved.timezoneSet) {
+    const tz = document.getElementById('asTz');
+    if (!tz.value.trim() || tz.value.trim() === 'UTC') tz.value = browserTimezone();
+  }
+});
+
+document.getElementById('asSaveBtn').addEventListener('click', (e) => withLoading(e.currentTarget, async () => {
+  if (!settingsConn) return;
+  const tzField = document.getElementById('asTz').value.trim();
+  const body = {
+    autoView: document.getElementById('asView').checked,
+    autoLike: document.getElementById('asLike').checked,
+    likeChance: Number(document.getElementById('asChance').value),
+    maxDelayMinutes: Number(document.getElementById('asDelay').value),
+    activeStartHour: Number(document.getElementById('asStart').value),
+    activeEndHour: Number(document.getElementById('asEnd').value),
+    ignore: document.getElementById('asIgnore').value.split(/[\r\n,]+/).map(x => x.trim()).filter(Boolean),
+  };
+  // The timezone is sent when it was chosen, or when the feature is switched on for the first time.
+  if (tzField && (tzField !== autoStatusSaved.timezone || autoStatusSaved.timezoneSet || body.autoView)) body.timezone = tzField;
+  if (body.autoView && !tzField) body.timezone = browserTimezone();
+  const d = await apiPut(autoStatusUrl(settingsConn, '/settings'), body);
+  advixToast(d.success ? 'Auto status saved.' : (d.error || 'Failed.'), d.success ? 'ok' : 'err');
+  if (d.success) await loadAutoStatus(settingsConn);
 }, 'Saving…'));
 
 // ── PAIRING (scoped to the connection being linked) ─────────────────

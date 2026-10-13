@@ -72,6 +72,15 @@ window.ADVIX_DOCS = [
     ],
   },
   {
+    category: 'Auto status (viewing and liking)',
+    items: [
+      { method:'GET', path:'/autostatus/settings' },
+      { method:'PUT', path:'/autostatus/settings', body:{ autoView:true, autoLike:true, likeChance:20, maxDelayMinutes:120, activeStartHour:7, activeEndHour:23, timezone:'Africa/Nairobi', ignore:['1234567890'] } },
+      { method:'GET', path:'/autostatus/summary' },
+      { method:'GET', path:'/autostatus/recent?limit=50' },
+    ],
+  },
+  {
     category: 'Connection info & Health',
     items: [
       { method:'GET',  path:'/health', noAuth:true },
