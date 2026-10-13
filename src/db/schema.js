@@ -97,6 +97,17 @@ const STATEMENTS = [
    )`,
 
   `CREATE INDEX IF NOT EXISTS gw_auto_status_posted_idx ON gw_auto_status (connection_id, posted_at)`,
+
+  // The short list of automatic actions of the last 25 hours (hourly and daily
+  // caps, one like per person per 24 hours). Deleted after 25 hours.
+  `CREATE TABLE IF NOT EXISTS gw_auto_actions (
+     connection_id UUID NOT NULL REFERENCES gw_connections(id) ON DELETE CASCADE,
+     kind          TEXT NOT NULL CHECK (kind IN ('view', 'like')),
+     poster        TEXT NOT NULL,
+     at            TIMESTAMPTZ NOT NULL
+   )`,
+
+  `CREATE INDEX IF NOT EXISTS gw_auto_actions_at_idx ON gw_auto_actions (connection_id, at)`,
 ];
 
 async function applySchema() {
