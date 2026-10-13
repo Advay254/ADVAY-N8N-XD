@@ -98,6 +98,7 @@ function buildApp() {
   const groupsRouter   = require('./src/routes/groups');
   const statusRouter   = require('./src/routes/status');
   const safetyRouter   = require('./src/routes/safety');
+  const autoStatusRouter = require('./src/routes/autostatus');
 
   // Management of the connections themselves (admin login only). Mounted
   // before the mirrors; it only answers its own few paths and passes the rest on.
@@ -112,6 +113,7 @@ function buildApp() {
     ['status',  statusRouter],
     ['safety',  safetyRouter],
     ['activity', safetyRouter.activityRouter],
+    ['autostatus', autoStatusRouter],
   ];
   for (const [name, router] of scoped) {
     app.use(`/${name}`,                connectionAuth, apiRateLimit, router);

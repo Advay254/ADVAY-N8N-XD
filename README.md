@@ -2,7 +2,7 @@
 
 A self-hosted WhatsApp to HTTP gateway built on Node, Express and Baileys. Every WhatsApp number is a separate connection with its own API key, webhook URL, signing secret and settings, all managed from a dashboard. Inbound events become signed webhook calls; outbound actions are plain HTTP requests. Built for n8n, works with anything that speaks HTTP.
 
-Version 1.2.0 adds ban protection (a per-connection safety engine with warm-up limits, human-like pacing and a queue), a more reliable webhook delivery queue, and fixes for status handling and offline messages.
+Version 1.2.1 adds automatic status viewing and liking (off by default, switched on per connection). Version 1.2.0 added ban protection (a per-connection safety engine with warm-up limits, human-like pacing and a queue), a more reliable webhook delivery queue, and fixes for status handling and offline messages.
 
 Contents: [Deploy on Render](#deploy-on-render) | [Database](#database-setup) | [Environment variables](#environment-variables) | [Add a connection](#add-and-link-a-connection) | [Authentication](#authentication) | [Ban protection](#ban-protection) | [API reference](#api-reference) | [Webhooks](#webhooks) | [Phone number format](#phone-number-format)
 
@@ -27,7 +27,7 @@ The public root path `/` serves the landing page. It does not link to the login 
 
 ## Database setup
 
-The tables (`gw_` prefix) are created automatically on boot inside one transaction guarded by a Postgres advisory lock. There is no SQL to run by hand. Every change in a new version is additive (new tables and columns only). Version 1.2.0 adds the table `gw_safety_state`.
+The tables (`gw_` prefix) are created automatically on boot inside one transaction guarded by a Postgres advisory lock. There is no SQL to run by hand. Every change in a new version is additive (new tables and columns only). Version 1.2.0 added the table `gw_safety_state`. Version 1.2.1 adds the table `gw_auto_status` and one column, `auto_status`, on `gw_connections` (empty by default, which means everything off).
 
 TLS is controlled only by `DATABASE_SSL`. Any `sslmode=` in the connection string is removed, because it would silently override the setting.
 
@@ -66,7 +66,7 @@ The real error code and message are written to the Render logs on every failed a
 
 ## Environment variables
 
-These are the only variables the app reads. Version 1.2.0 did not add, rename or remove any.
+These are the only variables the app reads. Versions 1.2.0 and 1.2.1 did not add, rename or remove any.
 
 | Variable | Required | What it does |
 |---|:---:|---|
@@ -308,6 +308,46 @@ A status post is only delivered to the people it is addressed to. The gateway ad
 
 Posts, views and interactions (likes, reactions and replies together) each have their own daily limit.
 
+### Automatic status viewing and liking
+
+Off for every connection until you switch it on (dashboard: Connections, Settings, Auto status). It views the statuses of your contacts some time after they post, and sometimes likes them, so it looks like a person casually watching.
+
+Settings, per connection, stored in the database:
+
+| Setting | Default | Range |
+|---|---|---|
+| `autoView` | off | on or off |
+| `autoLike` | off | on or off; only works while `autoView` is on |
+| `likeChance` | 20 | 0 to 40 percent |
+| `maxDelayMinutes` | 120 | 15 to 360 (the shortest delay is fixed at 10 minutes) |
+| `activeStartHour`, `activeEndHour` | 7 and 23 | start 0 to 23, end 1 to 24, at least 2 hours; a start after the end wraps over midnight |
+| `timezone` | UTC (the dashboard fills in the browser's timezone when first switched on) | any IANA name, for example `Africa/Nairobi` |
+| `ignore` | empty | phone numbers whose statuses are never viewed or liked |
+
+Hard ceilings in `src/safety/constants.js` (`AUTO_STATUS`), which no setting can raise: like chance 40 percent, no view earlier than 10 minutes after the post, 300 automatic views and 30 automatic likes per 24 hours, 40 views per hour. The safety engine's own status limits still apply on top.
+
+How it behaves:
+- Each status is viewed at its own random time between 10 minutes and the longest delay after it was posted.
+- One status at a time, one view call each, with a random 30 to 180 second gap between any two views. The same person's statuses go in posted order; the order across people is shuffled.
+- A deleted status is never viewed. Its pending view and like are cancelled when the deletion arrives, and it is checked again right before the view is sent. Statuses older than 23 hours, your own statuses, ignored numbers and non-post messages are skipped.
+- Outside the active hours nothing is viewed or liked; items move to a random time shortly after the next window opens.
+- After downtime, a pause, a reconnect or a restart, overdue items get new random times in a spread, never a burst.
+- The feature only starts working once the connection is more than 3 days old (older connections start at once). The summary says so.
+- Every view and like goes through the safety engine at the lowest priority, behind replies and manual actions. If the engine slows down or pauses the connection, the feature waits.
+- Read receipts are never changed. While they are off on the account, views and likes would not be visible to the other person (turning them on also turns on blue ticks in chats), so the feature stays inactive and the summary and dashboard say why.
+- A like only follows a successful automatic view, is rolled once per viewed status, is sent 20 to 120 seconds after the view, only while still within the active hours, and at most one per person per 24 hours.
+- Failed views are retried 3 times with growing delays (about 1, 5 and 20 minutes), then marked failed, without holding up the others.
+- The schedule is stored in the table `gw_auto_status` for 48 hours, survives restarts and redeploys, and only the instance that holds the connection's lease runs it.
+
+| Method | Endpoint | Notes |
+|---|---|---|
+| GET | `/autostatus/settings` | Current settings and the hard ceilings |
+| PUT | `/autostatus/settings` | Any of the settings above; unknown keys and out-of-range values are refused with `400` |
+| GET | `/autostatus/summary` | `active`, `reason` (`off`, `too_new`, `read_receipts_off`, `paused`, `not_connected`, `outside_hours`), `today` (views, likes, skipped, failed), `pending`, `nextActionAt`, `readReceipts` |
+| GET | `/autostatus/recent` | Recent automatic actions, newest first (`?limit=50`, at most 200) |
+
+These routes use the same authentication as the others (the connection key, or the dashboard login under `/sessions/:name/autostatus/...`). Automatic actions also appear in `/activity`.
+
 ### Connection
 
 | Method | Endpoint | Notes |
@@ -407,6 +447,8 @@ function verify(rawBody, headers, secret) {
 | `message.deleted` | Message deleted |
 | `message.edited` | Message edited |
 | `status.received` | Someone posted or deleted a status |
+| `status.auto_viewed` | The automatic feature viewed a status. Data: `statusKey`, `messageId`, `poster`, `posterPhone`, `postedAt`, `viewedAt`, `likeScheduled` (on by default) |
+| `status.auto_liked` | The automatic feature liked a status it had viewed. Data: `statusKey`, `messageId`, `poster`, `posterPhone`, `postedAt`, `viewedAt`, `likedAt` (on by default) |
 | `group.participants.update` | Member added, removed, promoted or demoted |
 | `group.updated` | Group name, description or settings changed |
 | `call.received` | Incoming voice or video call |
