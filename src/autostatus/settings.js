@@ -115,7 +115,6 @@ function ceilings() {
     viewsPerDay: A.viewsPerDay,
     viewsPerHour: A.viewsPerHour,
     likesPerDay: A.likesPerDay,
-    minConnectionAgeDays: A.minConnectionAgeMs / 86_400_000,
   };
 }
 

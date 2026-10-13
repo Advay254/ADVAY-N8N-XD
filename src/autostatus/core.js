@@ -21,6 +21,9 @@
 //     viewed status, and is limited to one per person per 24 hours.
 //   - Overdue items (after downtime, a pause, a reconnect or a restart) are
 //     given new random times in a spread, never sent in a burst.
+//   - Nothing is kept longer than 25 hours: status records and the small list
+//     of past actions (used for the hourly and daily caps and the one like per
+//     person per 24 hours rule) are both dropped after 25 hours.
 
 const { AUTO_STATUS: A, HOUR, DAY } = require('../safety/constants');
 const T = require('./time');
@@ -52,6 +55,7 @@ class Runner {
     this.log = opts.log || { warn() {}, debug() {} };
     this.items = new Map();          // status id -> item
     this.deleted = new Map();        // status id -> time the deletion arrived (for statuses not seen yet)
+    this.actions = [];               // { kind: 'view' | 'like', key, at } of the last 25 hours, oldest first
     this.viewNotBefore = 0;          // no automatic view before this moment (gap, retry cooldown)
     this.busy = false;
     this.timer = null;
@@ -78,13 +82,6 @@ class Runner {
 
   isDeleted(item) { return item.state === 'cancelled' || this.deleted.has(item.id); }
 
-  tooNew(now) {
-    const a = this.env.age();
-    if (!a || a.established || !a.linkedAt) return null;
-    const until = a.linkedAt + A.minConnectionAgeMs;
-    return now <= until ? until : null;
-  }
-
   // ── Persistence of one item ─────────────────────────────────────────
   touch(item, now) { item.updatedAt = now === undefined ? this.now() : now; this.store.save(item); }
 
@@ -101,12 +98,13 @@ class Runner {
   // Items come from the database. Pending ones carry on; the ones that are
   // overdue are spread out again so a restart never causes a burst. After a
   // restart nothing is sent before a random 30 to 180 seconds.
-  load(rows) {
+  load(rows, actions) {
     const now = this.now();
     for (const r of rows || []) {
       if (!r || !r.id) continue;
       this.items.set(r.id, { ...r });
     }
+    this.actions = (actions || []).filter(a => a && a.at > now - A.keepMs).map(a => ({ kind: a.kind, key: a.key, at: a.at })).sort((x, y) => x.at - y.at);
     this.viewNotBefore = now + this.between(A.viewGapMs);
     this.respread(now);
   }
@@ -130,7 +128,6 @@ class Runner {
     const own = this.env.ownPhone && this.env.ownPhone();
     if (own && info.posterPhone && String(info.posterPhone) === String(own)) return { accepted: false, why: 'own' };
     if (NOT_REAL.has(info.type)) return { accepted: false, why: 'not_a_post' };
-    if (this.tooNew(now)) return { accepted: false, why: 'too_new' };
     if (this.items.has(info.id)) return { accepted: false, why: 'known' };
     if (this.deleted.has(info.id)) return { accepted: false, why: 'deleted' };
 
@@ -243,10 +240,6 @@ class Runner {
   gate(now) {
     const s = this.settings();
     if (!s.autoView) return { ok: false, code: 'off', text: 'Automatic status viewing is switched off for this connection.' };
-    const until = this.tooNew(now);
-    if (until) {
-      return { ok: false, code: 'too_new', until, text: `This connection is less than 3 days old. Automatic viewing starts after ${new Date(until).toISOString()}.` };
-    }
     if (this.env.readReceipts() === 'none') {
       return { ok: false, code: 'read_receipts_off', text: 'Read receipts are off on this WhatsApp account, so views and likes would not be visible to the other person. Turn read receipts on in WhatsApp privacy settings (this also turns on blue ticks in chats).' };
     }
@@ -266,15 +259,13 @@ class Runner {
   }
 
   // ── Counting ────────────────────────────────────────────────────────
-  count(field, sinceMs) {
-    let n = 0;
-    for (const i of this.items.values()) if (i[field] && i[field] >= sinceMs) n++;
-    return n;
-  }
-  times(field) {
-    const out = [];
-    for (const i of this.items.values()) if (i[field]) out.push(i[field]);
-    return out.sort((a, b) => a - b);
+  // The list of past actions is what the caps and the one-like-per-person rule use.
+  actionTimes(kind) { return this.actions.filter(a => a.kind === kind).map(a => a.at); }
+  countSince(kind, sinceMs) { return this.actions.reduce((n, a) => n + (a.kind === kind && a.at >= sinceMs ? 1 : 0), 0); }
+  record(kind, item, at) {
+    const a = { kind, key: this.posterKey(item), at };
+    this.actions.push(a);
+    if (this.store.saveAction) this.store.saveAction(a);
   }
   // When does one more entry fit under `limit` within `windowMs`?
   fitAt(arr, windowMs, limit, now) {
@@ -284,9 +275,9 @@ class Runner {
   }
   likedRecently(item, now) {
     const k = this.posterKey(item);
+    if (this.actions.some(a => a.kind === 'like' && a.key === k && now - a.at < A.likePerPersonMs)) return true;
     for (const i of this.items.values()) {
       if (i === item || this.posterKey(i) !== k) continue;
-      if (i.likedAt && now - i.likedAt < A.likePerPersonMs) return true;
       if (i.state === 'viewed' && i.likeDecision === true && !i.likedAt) return true;   // a like already waiting
     }
     return false;
@@ -305,7 +296,7 @@ class Runner {
   }
 
   viewReadyAt(now) {
-    const views = this.times('viewedAt');
+    const views = this.actionTimes('view');
     return Math.max(
       this.viewNotBefore,
       this.fitAt(views, HOUR, A.viewsPerHour, now),
@@ -334,7 +325,7 @@ class Runner {
     const list = this.likePending();
     if (!list.length) return null;
     const item = list[0];
-    const likes = this.times('likedAt');
+    const likes = this.actionTimes('like');
     return { item, at: Math.max(item.likeDueAt, this.fitAt(likes, DAY, A.likesPerDay, now)) };
   }
 
@@ -356,8 +347,9 @@ class Runner {
     if (now - this.lastPurgeAt > 10 * 60_000) {
       this.lastPurgeAt = now;
       const cutoff = now - A.keepMs;
-      for (const [id, i] of this.items) if (i.postedAt < cutoff && i.state !== 'pending') this.items.delete(id);
+      for (const [id, i] of this.items) if (i.postedAt < cutoff) this.items.delete(id);
       for (const [id, at] of this.deleted) if (at < cutoff) this.deleted.delete(id);
+      this.actions = this.actions.filter(a => a.at >= cutoff);
       Promise.resolve(this.store.purge(cutoff)).catch(() => {});
     }
   }
@@ -440,6 +432,7 @@ class Runner {
       return this.viewFailed(item, err);
     }
     const t = this.now();
+    this.record('view', item, t);
     item.state = 'viewed';
     item.viewedAt = t;
     item.reason = null;
@@ -490,7 +483,7 @@ class Runner {
     const rolled = this.rand() * 100 < chance;
     if (!rolled) { item.likeDecision = false; item.reason = 'no like (chance roll)'; return; }
     if (this.likedRecently(item, now)) { item.likeDecision = false; item.reason = 'no like (this person was liked in the last 24 hours)'; return; }
-    const day = this.times('likedAt').filter(t => t > now - DAY).length + this.likePending().length;
+    const day = this.countSince('like', now - DAY) + this.likePending().length;
     if (day >= A.likesPerDay) { item.likeDecision = false; item.reason = 'no like (daily like limit)'; return; }
     item.likeDecision = true;
     item.likeDueAt = now + this.between(A.likeDelayMs);
@@ -507,6 +500,7 @@ class Runner {
       return this.likeFailed(item, err);
     }
     const t = this.now();
+    this.record('like', item, t);
     item.state = 'liked';
     item.likedAt = t;
     item.reason = null;
@@ -558,6 +552,7 @@ class Runner {
     const s = this.settings();
     const g = this.gate(now);
     const mid = T.localMidnight(now, s.timezone);
+    const dayStart = Math.max(mid, now - A.keepMs);
     let skipped = 0, failed = 0;
     for (const i of this.items.values()) {
       if (i.updatedAt >= mid && (i.state === 'skipped' || i.state === 'cancelled')) skipped++;
@@ -572,7 +567,7 @@ class Runner {
       readReceiptsWarning: rr === 'none' && s.autoView
         ? 'Read receipts are off on this WhatsApp account. Views and likes will not be visible to the other person while it is off. Turning read receipts on also turns on blue ticks in chats.'
         : null,
-      today: { views: this.count('viewedAt', mid), likes: this.count('likedAt', mid), skipped, failed },
+      today: { views: this.countSince('view', dayStart), likes: this.countSince('like', dayStart), skipped, failed },
       pending: this.pendingItems().length,
       likesWaiting: this.likePending().length,
       nextActionAt: at ? new Date(at).toISOString() : null,

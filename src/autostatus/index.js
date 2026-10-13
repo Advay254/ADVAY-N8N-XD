@@ -93,6 +93,15 @@ async function flush(connId, entry) {
     do {
       entry.again = false;
       if (!dbPool.isReady()) return;
+      while (entry.dirtyActions.length) {
+        const a = entry.dirtyActions[0];
+        try { await adb.saveAction(connId, a); entry.dirtyActions.shift(); }
+        catch (err) {
+          if (err && err.code === '23503') { entry.dirtyActions.length = 0; break; }
+          log.debug('Could not save an auto status action; will retry.', { message: err && err.message });
+          return;
+        }
+      }
       for (const [id, item] of Array.from(entry.dirty)) {
         entry.dirty.delete(id);
         try { await adb.save(connId, item); }
@@ -112,6 +121,7 @@ async function flush(connId, entry) {
 function makeStore(connId, entry) {
   return {
     save(item) { entry.dirty.set(item.id, { ...item }); flush(connId, entry).catch(() => {}); },
+    saveAction(a) { entry.dirtyActions.push({ ...a }); flush(connId, entry).catch(() => {}); },
     purge(cutoff) { return dbPool.isReady() ? adb.purge(connId, cutoff) : null; },
   };
 }
@@ -126,7 +136,6 @@ function phoneForJid(connId, jid) {
 function makeEnv(connId, entry) {
   return {
     settings: () => settingsOf(connId),
-    age: () => safety.connectionAge(connId),
     connected: () => provider.isConnected(connId),
     engine: () => safety.autoState(connId),
     readReceipts: () => readReceipts(connId, entry),
@@ -142,11 +151,11 @@ function makeEnv(connId, entry) {
 // called while this instance holds the connection's lease.
 async function attach(connId) {
   if (runners.has(connId)) return;
-  const entry = { runner: null, receipts: { value: 'unknown', at: 0, checking: false }, dirty: new Map(), flushing: false, again: false, flushTimer: null, detached: false };
+  const entry = { runner: null, receipts: { value: 'unknown', at: 0, checking: false }, dirty: new Map(), dirtyActions: [], flushing: false, again: false, flushTimer: null, detached: false };
   runners.set(connId, entry);
-  let rows = [];
+  let rows = [], actions = [];
   try {
-    if (dbPool.isReady()) rows = await adb.load(connId, A.keepMs);
+    if (dbPool.isReady()) { rows = await adb.load(connId, A.keepMs); actions = await adb.loadActions(connId, A.keepMs); }
   } catch (err) {
     log.warn('Could not load the auto status schedule; starting empty.', { message: err && err.message });
   }
@@ -159,10 +168,25 @@ async function attach(connId) {
     activity: (type, detail) => store.addActivity(connId, type, detail),
     log,
   });
-  entry.runner.load(rows);
+  entry.runner.load(rows, actions);
   entry.runner.start();
+  startPurge();
   entry.flushTimer = setInterval(() => { if (entry.dirty.size) flush(connId, entry).catch(() => {}); }, 30_000);
   if (entry.flushTimer.unref) entry.flushTimer.unref();
+}
+
+// Records older than 25 hours are removed from the database for every
+// connection, whether or not this instance runs it, now and every 10 minutes.
+let purgeTimer = null;
+function purgeAll() {
+  if (!dbPool.isReady()) return;
+  adb.purgeAll(Date.now() - A.keepMs).catch(err => log.debug('Auto status purge failed', { message: err && err.message }));
+}
+function startPurge() {
+  if (purgeTimer) return;
+  purgeAll();
+  purgeTimer = setInterval(purgeAll, 10 * 60_000);
+  if (purgeTimer.unref) purgeTimer.unref();
 }
 
 function detach(connId) {
@@ -216,7 +240,6 @@ async function readOnlyRunner(connId) {
     connId,
     env: {
       settings: () => settingsOf(connId),
-      age: () => safety.connectionAge(connId),
       connected: () => false,
       engine: () => ({ paused: false, slow: false }),
       readReceipts: () => entry.receipts.value,
@@ -225,9 +248,10 @@ async function readOnlyRunner(connId) {
       submitLike: async () => { throw new Error('read only'); },
     },
   });
-  let rows = [];
-  try { if (dbPool.isReady()) rows = await adb.load(connId, A.keepMs); } catch { /* report what is known */ }
+  let rows = [], actions = [];
+  try { if (dbPool.isReady()) { rows = await adb.load(connId, A.keepMs); actions = await adb.loadActions(connId, A.keepMs); } } catch { /* report what is known */ }
   for (const i of rows) r.items.set(i.id, i);
+  r.actions = actions;
   return r;
 }
 

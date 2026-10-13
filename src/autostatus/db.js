@@ -51,9 +51,27 @@ async function save(connId, i) {
   );
 }
 
-// Records older than the keep window are deleted.
-async function purge(connId, cutoffMs) {
-  await db.query('DELETE FROM gw_auto_status WHERE connection_id = $1 AND posted_at < $2', [connId, iso(cutoffMs)]);
+// The short list of past automatic actions (kept 25 hours) used for the caps.
+async function loadActions(connId, keepMs) {
+  const res = await db.query(
+    `SELECT kind, poster, at FROM gw_auto_actions
+      WHERE connection_id = $1 AND at > now() - ($2::bigint * interval '1 millisecond') ORDER BY at ASC`,
+    [connId, keepMs],
+  );
+  return res.rows.map(r => ({ kind: r.kind, key: r.poster, at: ms(r.at) }));
+}
+async function saveAction(connId, a) {
+  await db.query('INSERT INTO gw_auto_actions (connection_id, kind, poster, at) VALUES ($1, $2, $3, $4)', [connId, a.kind, a.key, iso(a.at)]);
 }
 
-module.exports = { load, save, purge, fromRow };
+// Records older than the keep window are deleted (one connection, or all).
+async function purge(connId, cutoffMs) {
+  await db.query('DELETE FROM gw_auto_status WHERE connection_id = $1 AND posted_at < $2', [connId, iso(cutoffMs)]);
+  await db.query('DELETE FROM gw_auto_actions WHERE connection_id = $1 AND at < $2', [connId, iso(cutoffMs)]);
+}
+async function purgeAll(cutoffMs) {
+  await db.query('DELETE FROM gw_auto_status WHERE posted_at < $1', [iso(cutoffMs)]);
+  await db.query('DELETE FROM gw_auto_actions WHERE at < $1', [iso(cutoffMs)]);
+}
+
+module.exports = { load, save, purge, purgeAll, loadActions, saveAction, fromRow };
