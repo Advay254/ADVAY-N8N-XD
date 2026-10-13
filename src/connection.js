@@ -40,6 +40,7 @@ const store         = require('./store');
 const webhook       = require('./webhook');
 const rateLimiter   = require('./rateLimiter');
 const safety        = require('./safety');
+const autostatus    = require('./autostatus');
 const { RECONNECT } = require('./safety/constants');
 
 const OWNER_ID          = `${os.hostname()}:${process.pid}:${crypto.randomBytes(4).toString('hex')}`;
@@ -119,6 +120,11 @@ safety.configure({
   isConnected: (id) => { const s = states.get(id); return !!(s && s.status === 'connected' && s.sock); },
 });
 
+autostatus.configure({
+  getSock,
+  isConnected: (id) => { const s = states.get(id); return !!(s && s.status === 'connected' && s.sock); },
+});
+
 // Read receipts and presence are never sent automatically. The public
 // readMessages and sendPresenceUpdate of the socket are replaced by functions
 // that refuse; the real ones live on sock.explicit and are only used by routes
@@ -161,6 +167,7 @@ async function acquireLease(s) {
 }
 
 async function releaseLease(s) {
+  autostatus.detach(s.id);   // the schedule only runs where the lease is held
   s.held = false;
   s.leaseValidUntil = 0;
   try { await leases.release(s.id, OWNER_ID); }
@@ -169,6 +176,7 @@ async function releaseLease(s) {
 
 function loseLease(s, why) {
   log.warn(`Stopping the socket for connection "${s.name}": ${why}.`);
+  autostatus.detach(s.id);
   s.held = false;
   s.leaseValidUntil = 0;
   s.pairing = false;
@@ -262,6 +270,7 @@ async function connectSocket(id) {
     const version   = await fetchVersion();
     const authStore = await useEncryptedPostgresAuthState(id);
     await safety.attach(id);   // loads saved counters while this instance holds the lease
+    await autostatus.attach(id).catch(err => log.warn('Could not start the auto status schedule.', { message: err && err.message }));
 
     if (s.deleted || stopping || !s.held) { s.status = 'disconnected'; return null; }
 
@@ -517,6 +526,7 @@ function dropLocal(id) {
   webhook.drop(id);
   rateLimiter.dropGate(id);
   safety.drop(id);
+  autostatus.detach(id);
   states.delete(id);
 }
 
@@ -656,6 +666,8 @@ async function stopAll() {
   await Promise.all(list.map(s => (s.authStore ? s.authStore.flush().catch(() => {}) : null)));
   await webhook.flush(8_000);
   await safety.flushAll().catch(() => {});   // counters are saved before leases are released
+  await autostatus.flushAll().catch(() => {});   // the auto status schedule is saved too
+  for (const s of list) autostatus.detach(s.id);
 
   try {
     if (db.isReady()) await leases.releaseAll(OWNER_ID);

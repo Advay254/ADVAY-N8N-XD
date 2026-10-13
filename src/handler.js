@@ -8,6 +8,7 @@ const { downloadMedia }     = require('./media');
 const connectionsDb         = require('./db/connections');
 const safety                = require('./safety');
 const jids                  = require('./jids');
+const autostatus            = require('./autostatus');
 
 // [PATCH] Baileys WAMessageStatus ack levels, mapped to the same terms
 // WhatsApp's own UI uses: single grey tick (sent), double grey (delivered),
@@ -99,6 +100,7 @@ function handleEvents(sock, connId) {
   sock.ev.on('messages.update', updates => {
     for (const { key, update } of updates) {
       if (update.message === null) {
+        if (key.remoteJid === 'status@broadcast') autostatus.onDeleted(connId, key.id);
         enqueue(connId, 'message.deleted', { chatId: key.remoteJid, messageId: key.id, fromMe: key.fromMe, participant: key.participant || null });
         continue;
       }
@@ -209,6 +211,15 @@ async function handleStatus(sock, message, msgContent, connId, downloadEnabled) 
   // A deleted status arrives as a protocol message that points at the original.
   if (type === 'protocol') {
     payload.deletedMessageId = msgContent.protocolMessage?.key?.id || null;
+    // Only a revoke is a deletion (an edit also carries the key). A deleted
+    // status is never viewed automatically: its pending view and like are cancelled.
+    const pt = msgContent.protocolMessage?.type;
+    if (payload.deletedMessageId && (pt === 0 || pt === 'REVOKE')) autostatus.onDeleted(connId, payload.deletedMessageId);
+  } else {
+    autostatus.onStatus(connId, {
+      id: message.key.id, poster: sender, posterPhone: payload.senderPhone,
+      postedAt: payload.timestamp, type, fromMe: !!message.key.fromMe,
+    });
   }
   const enabled = isEventEnabled(connId, 'status.received');
   if (enabled && downloadEnabled && isMediaMessage(msgContent)) {
