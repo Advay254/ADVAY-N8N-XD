@@ -801,7 +801,10 @@ class Engine {
       linkedAtOverride: this.linkedAtOverride,
       established: this.established,
       usage: U,
-      inbound: Array.from(this.inbound.entries()),
+      // Who has messaged this connection is kept so they are not mistaken for
+      // first contact, but a message time older than 25 hours is dropped: only
+      // "known" (1) remains.
+      inbound: Array.from(this.inbound.entries()).map(([j, t]) => [j, t > 1 && now - t >= C.EVENT_RETENTION_MS ? 1 : t]),
       fc: Array.from(this.fcTargets.entries()).filter(([, t]) => now - t.at < C.DAY).map(([j, t]) => [j, t.at, t.replied ? 1 : 0]),
       replyTs: this.replyTs.filter(t => now - t < C.DAY),
       outcomes: this.outcomes.slice(-C.HEALTH.outcomeWindow),
@@ -1011,10 +1014,6 @@ function autoState(connId) {
   const h = e.health(now);
   return { paused, pausedUntil: paused ? e.pause.until : null, slow: !paused && h.slowFactor > 1 };
 }
-function connectionAge(connId) {
-  const a = get(connId).age();
-  return { linkedAt: a.linkedAt, established: a.established };
-}
 
 // What GET /safety returns.
 function describe(connId) {
@@ -1100,7 +1099,6 @@ function describeConstants() {
       viewsPerDay: C.AUTO_STATUS.viewsPerDay,
       likesPerDay: C.AUTO_STATUS.likesPerDay,
       likeDelaySeconds: C.AUTO_STATUS.likeDelayMs.map(x => x / 1000),
-      minConnectionAgeDays: C.AUTO_STATUS.minConnectionAgeMs / C.DAY,
     },
     requestWaitSeconds: C.HTTP_MAX_WAIT_MS / 1000,
     queueItemTtlMinutes: C.QUEUE_ITEM_TTL_MS / 60000,
@@ -1114,7 +1112,7 @@ function describeConstants() {
 module.exports = {
   SafetyRejection, configure, attach, drop, submit, precheck, waitFor, queuedInfo, getJob,
   guard, noteInbound, noteKnown, noteDisconnect, noteConnected, onFreshLink, isConnectBlocked,
-  knownJids, cachedExists, cacheExists, describe, describeConstants, flushAll, autoState, connectionAge,
+  knownJids, cachedExists, cacheExists, describe, describeConstants, flushAll, autoState,
   // exposed for tests
   _internals: { Engine, get, computeLimits, stageFor, ACTIONS, BUCKETS, fitsAt, countWithin, engines },
 };

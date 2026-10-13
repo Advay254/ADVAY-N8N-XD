@@ -16,6 +16,15 @@
 const HOUR = 3_600_000;
 const DAY  = 24 * HOUR;
 
+// ── Retention ─────────────────────────────────────────────────────────
+// No WhatsApp event (a status, an activity entry, a cached message, a schedule
+// or action record) is kept longer than this, in memory or in the database.
+// Statuses expire after 24 hours; one hour is added to be sure.
+const EVENT_RETENTION_MS = 25 * HOUR;
+// Downloaded inbound media is deleted this long after it was received, and its
+// link stops working at the same moment.
+const MEDIA_KEEP_MS = 7 * 60_000;
+
 // ── Warm-up by connection age ─────────────────────────────────────────
 // Age is measured from the moment the connection was first linked. Day 1 is
 // the first 24 hours. After day 21 the ceiling applies for good.
@@ -140,7 +149,6 @@ const AUTO_STATUS = Object.freeze({
   likeWindowMs:         20 * 60_000,   // a like not sent this long after the view is dropped
   likePerPersonMs:      DAY,           // at most one automatic like per person in this window
   maxAgeMs:             23 * HOUR,     // statuses older than this are never viewed (they expire at 24 hours)
-  minConnectionAgeMs:   3 * DAY,       // the feature only starts working after this age
   activeStartDefault:   7,
   activeEndDefault:     23,
   minWindowHours:       2,
@@ -149,7 +157,7 @@ const AUTO_STATUS = Object.freeze({
   overdueGraceMs:       120_000,       // later than this past its time a status counts as overdue
   retryDelaysMs:        Object.freeze([60_000, 5 * 60_000, 20 * 60_000]),  // failed view: growing delays, then failed
   likeRetryDelaysMs:    Object.freeze([30_000, 2 * 60_000, 8 * 60_000]),
-  keepMs:               48 * HOUR,     // records are kept this long, then deleted
+  keepMs:               EVENT_RETENTION_MS,   // schedule and action records are kept this long, then deleted
   ignoreMax:            500,
   recentMax:            200,
   receiptsCheckMs:      30 * 60_000,   // how often the read receipts setting is re-read
@@ -164,5 +172,5 @@ module.exports = Object.freeze({
   DUPLICATE_WINDOW_MS, BULK_WINDOW_MS, BULK_MAX_RECIPIENTS,
   HTTP_MAX_WAIT_MS, QUEUE_ITEM_TTL_MS, NOT_CONNECTED_RETRY_MS,
   EXISTS_CACHE_MS, EXISTS_NEGATIVE_CACHE_MS, EXISTS_CACHE_MAX, GROUPS_CACHE_MS,
-  HEALTH, RECONNECT, BOUNDS, PERSIST_EVERY_MS, AUTO_STATUS,
+  HEALTH, RECONNECT, BOUNDS, PERSIST_EVERY_MS, AUTO_STATUS, EVENT_RETENTION_MS, MEDIA_KEEP_MS,
 });
