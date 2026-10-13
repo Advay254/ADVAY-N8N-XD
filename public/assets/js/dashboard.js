@@ -19,7 +19,15 @@ function sessionEnded() {
 async function api(path, opts) {
   const o = opts || {};
   const headers = Object.assign({ 'X-ADVIX-Admin': '1' }, o.headers || {});
-  const res = await fetch(path, Object.assign({ credentials: 'same-origin' }, o, { headers }));
+  // A request that never answers must not leave a button or panel loading forever.
+  const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), 25000) : null;
+  let res;
+  try {
+    res = await fetch(path, Object.assign({ credentials: 'same-origin' }, o, ctl ? { signal: ctl.signal } : {}, { headers }));
+  } catch (err) {
+    return { success: false, error: err && err.name === 'AbortError' ? 'The server did not answer in time. Try again.' : 'Could not reach the server. Check the connection and try again.' };
+  } finally { if (timer) clearTimeout(timer); }
   let data = null;
   try { data = await res.json(); } catch { /* non-JSON response */ }
   if (res.status === 401) { sessionEnded(); throw new Error('Session ended'); }
@@ -416,6 +424,7 @@ async function loadAutoStatus(name) {
   document.getElementById('asReceiptsWarn').style.display = 'none';
   const d = await api(autoStatusUrl(name, '/summary'));
   if (settingsConn !== name) return;
+  document.getElementById('asSaveMsg').textContent = '';
   if (!d.success) { renderAutoSummary(d); return; }
   const s = d.settings, c = d.ceilings;
   autoStatusSaved = s;
@@ -461,11 +470,17 @@ document.getElementById('asSaveBtn').addEventListener('click', (e) => withLoadin
     ignore: document.getElementById('asIgnore').value.split(/[\r\n,]+/).map(x => x.trim()).filter(Boolean),
   };
   // The timezone is sent when it was chosen, or when the feature is switched on for the first time.
-  if (tzField && (tzField !== autoStatusSaved.timezone || autoStatusSaved.timezoneSet || body.autoView)) body.timezone = tzField;
+  if (tzField && (!autoStatusSaved || tzField !== autoStatusSaved.timezone || autoStatusSaved.timezoneSet || body.autoView)) body.timezone = tzField;
   if (body.autoView && !tzField) body.timezone = browserTimezone();
+  const msg = document.getElementById('asSaveMsg');
+  msg.style.color = 'var(--paper)';
+  msg.textContent = 'Saving…';
   const d = await apiPut(autoStatusUrl(settingsConn, '/settings'), body);
-  advixToast(d.success ? 'Auto status saved.' : (d.error || 'Failed.'), d.success ? 'ok' : 'err');
-  if (d.success) await loadAutoStatus(settingsConn);
+  const ok = !!(d && d.success);
+  msg.style.color = ok ? '#25D366' : '#ff6b6b';
+  msg.textContent = ok ? `Saved at ${new Date().toLocaleTimeString()}.` : ((d && d.error) || 'Could not save.');
+  advixToast(ok ? 'Auto status saved.' : ((d && d.error) || 'Failed.'), ok ? 'ok' : 'err');
+  if (ok) loadAutoStatus(settingsConn).catch(() => {});
 }, 'Saving…'));
 
 // ── PAIRING (scoped to the connection being linked) ─────────────────
