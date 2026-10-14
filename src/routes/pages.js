@@ -6,6 +6,7 @@
 //
 // The HTML files are read once at startup. Two things are filled in:
 //   - the meta tag the scripts read to learn the base path
+//   - the product name (one constant, SERVICE_NAME in setting.js)
 //   - the /assets/ prefix, because static files are served under the base too
 
 const router  = require('express').Router();
@@ -24,6 +25,7 @@ const escAttr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').
 function load(file) {
   return fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8')
     .replace('__ADMIN_BASE__', escAttr(BASE))
+    .split('__PRODUCT_NAME__').join(escAttr(setting.SERVICE_NAME))
     .replace(/(href|src)="\/assets\//g, `$1="${escAttr(BASE)}/assets/`);
 }
 

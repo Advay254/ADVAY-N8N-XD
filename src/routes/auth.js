@@ -6,6 +6,7 @@ const {
   attemptLogin, setAdminCookie, clearAdminCookie, revokeSession, getSession,
 } = require('../adminAuth');
 const { bodyOf } = require('../validate');
+const setting = require('../../setting');
 
 // POST /auth/login
 router.post('/login', async (req, res) => {
@@ -38,7 +39,15 @@ router.post('/logout', (req, res) => {
 router.get('/status', (req, res) => {
   const s = getSession(req);
   res.set('Cache-Control', 'no-store');
-  res.json({ success: true, authenticated: !!s, expiresAt: s ? s.exp : null });
+  res.json({
+    success: true,
+    authenticated: !!s,
+    expiresAt: s ? s.exp : null,
+    // Only for a signed-in admin: when this login started and the admin name.
+    issuedAt: s ? s.iat : null,
+    username: s ? setting.ADMIN_USERNAME : null,
+    sessionHours: setting.ADMIN_SESSION_HOURS,
+  });
 });
 
 module.exports = router;

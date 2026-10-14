@@ -8,6 +8,7 @@
 //   PUT    /sessions/:name                 change webhook URL / settings
 //   POST   /sessions/:name/rotate-key      new API key (shown once)
 //   POST   /sessions/:name/rotate-secret   new webhook signing secret (shown once)
+//   POST   /sessions/:name/webhook-test    send one signed test event now
 //   DELETE /sessions/:name                 remove the connection
 //
 // Pairing and all WhatsApp actions live under /sessions/:name/<module>.
@@ -121,6 +122,13 @@ router.post('/:name/rotate-secret', guard, route('POST /sessions/:name/rotate-se
   if (!row) return;
   const webhookSecret = await connectionsDb.rotateWebhookSecret(row.id);
   res.json({ success: true, webhookSecret, note: 'Shown only once. Update your receiver now; deliveries are signed with the new secret immediately.' });
+}));
+
+router.post('/:name/webhook-test', guard, route('POST /sessions/:name/webhook-test', async (req, res) => {
+  const row = await findByName(req, res);
+  if (!row) return;
+  const result = await require('../webhook').sendTest(row.id);
+  res.json({ success: true, result });
 }));
 
 router.delete('/:name', guard, route('DELETE /sessions/:name', async (req, res) => {
