@@ -1,0 +1,79 @@
+/* Design tokens. Every colour, size and space used anywhere else comes from
+   here. No other file may contain a raw colour value. */
+:root {
+  /* Brand */
+  --primary: #0B6B54;
+  --primary-hover: #095645;
+  --primary-soft: #E6F4EF;
+  --dark: #082F26;
+  --dark-hover: #0E3F33;
+  --accent: #F2A900;
+  --on-accent: #0E1B17;
+  --on-primary: #FFFFFF;
+  --on-dark: #E7F2EE;
+  --on-dark-muted: #9DB8AF;
+  --on-dark-line: #1B4A3D;
+
+  /* Status colours: solid fill, soft background, and an AA text colour */
+  --success: #12B76A;
+  --success-soft: #E7F8EF;
+  --success-ink: #05603A;
+  --warning: #F79009;
+  --warning-soft: #FEF3E2;
+  --warning-ink: #93370D;
+  --danger: #D92D20;
+  --danger-soft: #FDECEA;
+  --danger-ink: #B42318;
+  --info: #2E90FA;
+  --info-soft: #E8F2FE;
+  --info-ink: #175CD3;
+
+  /* Neutrals */
+  --ink: #0E1B17;
+  --muted: #5B6B66;
+  --border: #E2E9E6;
+  --bg: #F5F8F7;
+  --surface: #FFFFFF;
+  --scrim: rgba(8, 47, 38, 0.55);
+  --shadow-color: rgba(8, 47, 38, 0.06);
+  --shadow-color-strong: rgba(8, 47, 38, 0.18);
+
+  /* Type */
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --text-12: 12px;
+  --text-13: 13px;
+  --text-14: 14px;
+  --text-16: 16px;
+  --text-20: 20px;
+  --text-24: 24px;
+  --text-32: 32px;
+
+  /* Space */
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-48: 48px;
+
+  /* Shape */
+  --radius-card: 14px;
+  --radius-control: 10px;
+  --radius-pill: 999px;
+  --shadow-card: 0 1px 2px var(--shadow-color), 0 1px 3px var(--shadow-color);
+  --shadow-overlay: 0 12px 32px var(--shadow-color-strong);
+
+  /* Layout */
+  --sidebar-w: 264px;
+  --sidebar-w-icons: 72px;
+  --topbar-h: 64px;
+  --content-max: 1200px;
+  --touch: 44px;
+  --focus-ring: 2px solid var(--primary);
+
+  /* Motion */
+  --motion: 160ms ease;
+}
