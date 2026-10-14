@@ -31,6 +31,7 @@ let salt          = null;
 let passwordHash  = null;
 let usernameDigest = null;
 let signingKey    = null;
+let weakPassword  = false;
 
 const sha256 = (s) => crypto.createHash('sha256').update(String(s), 'utf8').digest();
 
@@ -56,7 +57,8 @@ function init() {
     log.warn('ADMIN_USERNAME or ADMIN_PASSWORD is not set. Admin login is disabled.');
     return;
   }
-  if (passwordLooksWeak(password)) {
+  weakPassword = passwordLooksWeak(password);
+  if (weakPassword) {
     log.warn('ADMIN_PASSWORD is short or weak. Use at least 12 characters, ideally a long random value.');
   }
 
@@ -77,6 +79,10 @@ function init() {
 }
 
 function isConfigured() { return configured; }
+
+// True when the admin password is short or weak. Only a yes or no is kept; the
+// password itself is never stored.
+function isPasswordWeak() { return weakPassword; }
 
 // ── Credential check ──────────────────────────────────────────────────
 // Always does the same work whether the user name, the password, both or
@@ -270,7 +276,7 @@ async function attemptLogin(ip, username, password) {
 }
 
 module.exports = {
-  init, isConfigured, attemptLogin,
+  init, isConfigured, isPasswordWeak, attemptLogin,
   setAdminCookie, clearAdminCookie, hasValidAdminSession, hasSessionCookie, getSession, revokeSession,
   COOKIE_NAME, SESSION_MS,
 };

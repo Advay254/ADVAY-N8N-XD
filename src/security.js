@@ -10,13 +10,12 @@ const setting = require('../setting');
 const API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 // Scripts only from this origin; no inline scripts, no eval, no inline event
-// handlers. Inline STYLES stay allowed because the pages use style attributes.
-// Fonts come from Google Fonts (imported by theme.css).
+// handlers. Inline STYLES stay allowed because the Buy Me a Coffee widget and
+// a few dynamic widths need them. No fonts are loaded (system font stack only).
 const PAGE_CSP_BASE = {
   'default-src':     ["'none'"],
   'script-src':      ["'self'"],
-  'style-src':       ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
-  'font-src':        ['https://fonts.gstatic.com'],
+  'style-src':       ["'self'", "'unsafe-inline'"],
   'img-src':         ["'self'", 'data:'],
   'connect-src':     ["'self'"],
   'form-action':     ["'self'"],
@@ -41,9 +40,8 @@ function buildCsp(directives) {
 const LOGIN_CSP = buildCsp(PAGE_CSP_BASE);
 
 // The public landing page: scripts, styles and images from this service only,
-// no inline scripts. Inline style attributes and Google Fonts, as on the other
-// pages. It makes one same-origin request (/health). No other page's policy is
-// changed by this.
+// no inline scripts. Inline style attributes, as on the other
+// pages. No other page's policy is changed by this.
 const LANDING_CSP = buildCsp({
   ...PAGE_CSP_BASE,
   'form-action': ["'none'"],

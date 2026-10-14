@@ -191,6 +191,43 @@ async function attempt(connectionId, q, item) {
   }
 }
 
+// One signed test delivery, sent right now and never retried or queued. Used by
+// the dashboard's Test webhook button. Returns a plain result, never throws.
+async function sendTest(connectionId) {
+  const row = connectionsDb.peek(connectionId);
+  if (!row || !row.webhookUrl) return { ok: false, error: 'No webhook URL is set for this connection.' };
+  const started = Date.now();
+  try {
+    const secret = await connectionsDb.getWebhookSecret(connectionId);
+    if (!secret) return { ok: false, error: 'The signing secret could not be read.' };
+    const at = Date.now();
+    const body = JSON.stringify({
+      event: 'webhook.test', connectionId: row.id, connectionName: row.name, timestamp: at,
+      data: { message: 'This is a test event from the dashboard.' },
+    });
+    const ts = Math.floor(at / 1000);
+    const res = await safeRequest({
+      url: row.webhookUrl, method: 'POST', body,
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'webhook-delivery/1',
+        'X-ADVIX-Event': 'webhook.test',
+        'X-ADVIX-Delivery': crypto.randomUUID(),
+        'X-ADVIX-Timestamp': String(ts),
+        'X-ADVIX-Signature': `sha256=${appCrypto.signWebhook(secret, ts, body)}`,
+      },
+      timeoutMs: setting.WEBHOOK_TIMEOUT_MS, maxBytes: 64 * 1024, maxRedirects: 0,
+    });
+    const ms = Date.now() - started;
+    if (res.status >= 200 && res.status < 300) return { ok: true, status: res.status, ms };
+    return { ok: false, status: res.status, ms, error: `The receiver answered with status ${res.status}.` };
+  } catch (err) {
+    const ms = Date.now() - started;
+    if (err && err.name === 'UrlSafetyError') return { ok: false, ms, error: 'That address is not allowed (private or unsafe destination).' };
+    return { ok: false, ms, error: 'The receiver could not be reached or did not answer in time.' };
+  }
+}
+
 function drop(connectionId) {
   const q = queues.get(connectionId);
   if (q && q.timer) clearTimeout(q.timer);
@@ -228,4 +265,4 @@ function stats(connectionId) {
   return { queued: q.items.length, inflight: q.inflight, breakerOpen: q.breaker.openUntil > Date.now(), consecutiveFailures: q.breaker.fails };
 }
 
-module.exports = { enqueue, isEventEnabled, flush, drop, stats, SYSTEM_EVENTS };
+module.exports = { enqueue, isEventEnabled, flush, drop, stats, sendTest, SYSTEM_EVENTS };
