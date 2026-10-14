@@ -21,13 +21,13 @@ No persistent disk is needed. Everything that must survive a redeploy lives in P
 
 **Redeploys.** Render runs the old and new instance side by side for a short while. Each connection has a lease in the database, and only the instance holding it runs that WhatsApp socket, so the two never fight over an account. On shutdown the old instance closes sockets without logging out, saves the safety counters and releases its leases. The new instance reconnects every linked connection by itself, with its existing credentials and no re-pairing. To avoid looking like a mass reconnect from one address, the first connection reconnects at once and the others follow with random 20 to 60 second gaps.
 
-The public root path `/` serves the landing page. It does not link to the login page or the dashboard.
+The public root path `/` serves the landing page. The interface uses the system font stack and inline icons only; nothing is loaded from other sites except the optional Buy Me A Coffee widget on the dashboard. It does not link to the login page or the dashboard.
 
 ---
 
 ## Database setup
 
-The tables (`gw_` prefix) are created automatically on boot inside one transaction guarded by a Postgres advisory lock. There is no SQL to run by hand. Every change in a new version is additive (new tables and columns only). Version 1.2.0 added the table `gw_safety_state`. Version 1.2.1 adds the table `gw_auto_status` and one column, `auto_status`, on `gw_connections` (empty by default, which means everything off). Version 1.2.2 adds the small table `gw_auto_actions` (a ledger of views and likes used for the daily limits).
+The tables (`gw_` prefix) are created automatically on boot inside one transaction guarded by a Postgres advisory lock. There is no SQL to run by hand. Every change in a new version is additive (new tables and columns only). Version 1.2.0 added the table `gw_safety_state`. Version 1.2.1 adds the table `gw_auto_status` and one column, `auto_status`, on `gw_connections` (empty by default, which means everything off). Version 1.2.2 adds the small table `gw_auto_actions` (a ledger of views and likes used for the daily limits). Version 1.3.0 adds no tables; the global settings are stored in the existing `gw_meta` table.
 
 TLS is controlled only by `DATABASE_SSL`. Any `sslmode=` in the connection string is removed, because it would silently override the setting.
 
@@ -95,12 +95,14 @@ The ban protection limits are not environment variables on purpose: they are fix
 ## Add and link a connection
 
 1. Open the dashboard and sign in.
-2. In the Connections tab enter a name (for example `main`) and your n8n webhook URL, and press Add connection.
-3. A card shows the connection's API key and webhook signing secret. They are shown once. Copy both now. New ones can be issued later with "New API key" and "New signing secret".
-4. Press Link on the connection, enter the phone number with country code (digits only), and press Generate pairing code.
+2. On the Connections screen press Add connection. Step 1: enter a name (for example `main`) and, optionally, your n8n webhook URL.
+3. Step 2 shows the API key and webhook signing secret once. Copy both, tick the box to confirm, and continue. New ones can be issued later from the connection's Webhook and keys tab (Rotate).
+4. Step 3: enter the phone number with country code (digits only, no plus sign) and press Get pairing code.
 5. On the phone: WhatsApp, Settings, Linked Devices, Link a Device, "Link with phone number instead", and enter the code.
-6. The page switches to Connected. The link is stored encrypted in the database and survives redeploys.
-7. Use Settings on the connection to choose which events are forwarded (presence and contact updates are off by default), whether inbound media is downloaded, and the maximum file size (default 20 MB, never more than 50 MB).
+6. The screen switches to Connected. The link is stored encrypted in the database and survives redeploys.
+7. Open the connection and use the Webhook and keys tab to choose which events are forwarded (presence and contact updates are off by default), whether inbound media is downloaded, and the maximum file size (default 20 MB, never more than 50 MB).
+
+The dashboard has four places: Connections (the list and the detail page with Overview, Webhook and keys, Activity, Auto status and Danger zone tabs), Settings, and Account. Settings holds the global values stored in the database: the maximum number of connections (1 to 50, the `MAX_CONNECTIONS` variable is only the starting value), the largest media file any connection may accept (1 to 50 MB) and the webhook retry count (1 to 10). Account shows who is signed in and when the 6 hour session ends.
 
 A number that has just been linked starts its [warm-up](#warm-up-by-connection-age) from day 1. Reconnecting an already linked number never restarts it.
 
@@ -310,7 +312,7 @@ Posts, views and interactions (likes, reactions and replies together) each have 
 
 ### Automatic status viewing and liking
 
-Off for every connection until you switch it on (dashboard: Connections, Settings, Auto status). It views the statuses of your contacts some time after they post, and sometimes likes them, so it looks like a person casually watching.
+Off for every connection until you switch it on (dashboard: Connections, open a connection, Auto status tab). It views the statuses of your contacts some time after they post, and sometimes likes them, so it looks like a person casually watching.
 
 Settings, per connection, stored in the database:
 
@@ -357,6 +359,13 @@ These routes use the same authentication as the others (the connection key, or t
 | POST | `/session/logout` | Unlinks the connection from WhatsApp. Link it again from the dashboard. |
 | POST | `/session/reconnect` | Reconnects a connection that stopped on purpose (for example replaced by another session) |
 
+### Global settings (dashboard login only)
+
+| Method | Endpoint | Notes |
+|---|---|---|
+| GET | `/settings` | Current values, allowed ranges, the fixed media retention (7 minutes) and the notices the dashboard shows |
+| PUT | `/settings` | Body `{ maxConnections?, maxMediaMb?, webhookRetries? }`. Values outside the ranges are refused. |
+
 ### Managing connections (dashboard login only)
 
 | Method | Endpoint | Notes |
@@ -366,6 +375,7 @@ These routes use the same authentication as the others (the connection key, or t
 | PUT | `/sessions/:name` | Body `{ webhookUrl?, settings?: { events?, downloadMedia?, maxMediaMb?, limitScale? } }` |
 | POST | `/sessions/:name/rotate-key` | New API key, shown once |
 | POST | `/sessions/:name/rotate-secret` | New webhook signing secret, shown once |
+| POST | `/sessions/:name/webhook-test` | Sends one signed test event to the saved webhook URL now. Returns `{ ok, status?, ms, error? }`. |
 | DELETE | `/sessions/:name` | Remove the connection |
 | POST | `/sessions/:name/pair/code` | Body `{ phone }`. Returns a pairing code. |
 

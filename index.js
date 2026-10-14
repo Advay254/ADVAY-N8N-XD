@@ -103,6 +103,7 @@ function buildApp() {
   // Management of the connections themselves (admin login only). Mounted
   // before the mirrors; it only answers its own few paths and passes the rest on.
   app.use('/sessions', require('./src/routes/sessions'));
+  app.use('/settings', require('./src/routes/settings'));   // global settings (admin login only)
 
   const scoped = [
     ['session', sessionRouter],
