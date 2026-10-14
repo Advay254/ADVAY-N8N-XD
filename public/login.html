@@ -3,70 +3,44 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
-<title>Sign in</title>
+<title>Sign in | __PRODUCT_NAME__</title>
 <meta name="advix-base" content="__ADMIN_BASE__"/>
-<link rel="stylesheet" href="/assets/css/theme.css"/>
-<style>
-  body{ display:flex; align-items:center; justify-content:center; min-height:100vh; padding:24px 16px; }
-  .wrap{ width:100%; max-width:400px; }
-  .back{ display:flex; align-items:center; gap:6px; font-size:13px; color:var(--mute); margin-bottom:22px; }
-  .back:hover{ color:var(--paper); }
-  .lock-badge{ width:48px; height:48px; border-radius:12px; background:var(--privilege-dim); border:1px solid var(--privilege-line);
-    display:flex; align-items:center; justify-content:center; color:var(--privilege); margin-bottom:20px; }
-  .card{ padding:32px 28px; }
-  h1{ font-size:22px; margin-bottom:6px; }
-  p.sub{ font-size:14px; margin-bottom:26px; }
-  form{ display:flex; flex-direction:column; gap:16px; }
-  .pw-toggle{ background:none; border:none; color:var(--mute); cursor:pointer; padding:0 14px; display:flex; align-items:center; }
-  .pw-toggle:hover{ color:var(--paper); }
-  .alert{ display:none; align-items:flex-start; gap:10px; padding:12px 14px; border-radius:var(--radius-sm); font-size:13px; line-height:1.5; }
-  .alert.show{ display:flex; }
-  .alert.err{ background:var(--danger-dim); border:1px solid rgba(229,72,77,.35); color:var(--danger); }
-  .alert .ic{ flex-shrink:0; margin-top:1px; }
-  .spinner{ width:16px; height:16px; border:2px solid rgba(0,0,0,.25); border-top-color:currentColor; border-radius:50%;
-    animation:spin .7s linear infinite; display:none; }
-  .spinner.show{ display:block; }
-  @keyframes spin{ to{ transform:rotate(360deg); } }
-</style>
+<meta name="advix-product" content="__PRODUCT_NAME__"/>
+<meta name="robots" content="noindex, nofollow"/>
+<link rel="stylesheet" href="/assets/css/tokens.css?v=1.3.0"/>
+<link rel="stylesheet" href="/assets/css/base.css?v=1.3.0"/>
+<link rel="stylesheet" href="/assets/css/components.css?v=1.3.0"/>
+<link rel="stylesheet" href="/assets/css/shell.css?v=1.3.0"/>
 </head>
 <body>
-<div class="wrap">
-  <div class="card">
-    <div class="lock-badge"><i data-icon="lock"></i></div>
-    <h1>Admin login</h1>
-    <p class="sub">Owner access only.</p>
-
-    <form id="loginForm">
-      <div class="field">
-        <label for="username">Username</label>
-        <div class="input-wrap">
-          <span class="ic"><i data-icon="contact"></i></span>
-          <input type="text" id="username" name="username" autocomplete="username" placeholder="admin" required/>
+<main class="auth">
+  <div class="auth-card">
+    <div class="auth-brand">
+      <span class="brand-mark"><span class="icon" data-icon="message-circle"></span></span>
+      <span>__PRODUCT_NAME__</span>
+    </div>
+    <div class="card">
+      <h1>Sign in</h1>
+      <p class="sub">Owner access to the dashboard.</p>
+      <div id="notice" class="stack-sm" role="status"></div>
+      <form id="loginForm" class="stack" novalidate>
+        <div class="field">
+          <label class="label" for="username">Username</label>
+          <input class="input" id="username" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required/>
         </div>
-      </div>
-
-      <div class="field">
-        <label for="password">Password</label>
-        <div class="input-wrap">
-          <span class="ic"><i data-icon="key"></i></span>
-          <input type="password" id="password" name="password" autocomplete="current-password" placeholder="••••••••" required/>
-          <button type="button" class="pw-toggle" id="pwToggle" aria-label="Show password"><i data-icon="eye"></i></button>
+        <div class="field">
+          <label class="label" for="password">Password</label>
+          <div class="input-affix">
+            <input class="input" id="password" name="password" type="password" autocomplete="current-password" required/>
+            <span class="affix"><button type="button" class="btn btn-ghost btn-icon" id="pwToggle" aria-label="Show password" aria-pressed="false"><span class="icon" data-icon="eye"></span></button></span>
+          </div>
         </div>
-      </div>
-
-      <div class="alert err" id="errAlert">
-        <i data-icon="alert" class="ic"></i><span id="errText"></span>
-      </div>
-
-      <button type="submit" class="btn btn-signal btn-block" id="submitBtn">
-        <div class="spinner" id="spinner"></div>
-        <span id="submitLbl">Sign in</span>
-      </button>
-    </form>
+        <div id="formError" role="alert"></div>
+        <button type="submit" class="btn btn-primary btn-block" id="submitBtn">Sign in</button>
+      </form>
+    </div>
   </div>
-</div>
-
-<script src="/assets/js/icons.js"></script>
-<script src="/assets/js/login.js"></script>
+</main>
+<script type="module" src="/assets/js/login.js?v=1.3.0"></script>
 </body>
 </html>

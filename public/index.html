@@ -3,397 +3,165 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
-<title>ADVIX-MD — Turn WhatsApp Into Your Automation Channel</title>
-<meta name="description" content="A self-hosted WhatsApp gateway. One webhook, any automation platform — n8n, Make, Zapier, or your own code."/>
-<link rel="stylesheet" href="/assets/css/landing-glass.css"/>
+<title>__PRODUCT_NAME__ | Connect a WhatsApp account to n8n or any backend</title>
+<meta name="description" content="__PRODUCT_NAME__ connects a WhatsApp account to n8n or any backend through simple API calls and signed webhooks, with built-in safety limits that reduce the risk of a ban."/>
+<link rel="stylesheet" href="/assets/css/tokens.css?v=1.3.0"/>
+<link rel="stylesheet" href="/assets/css/base.css?v=1.3.0"/>
+<link rel="stylesheet" href="/assets/css/components.css?v=1.3.0"/>
+<link rel="stylesheet" href="/assets/css/landing.css?v=1.3.0"/>
 </head>
-<body>
+<body class="landing">
+<a class="skip-link" href="#top">Skip to content</a>
 
-<div class="g-atmosphere"></div>
-
-<div class="g-nav-wrap">
-  <nav class="g-nav">
-    <div class="g-brand">
-      <svg class="g-brand-mark" viewBox="0 0 64 64"><rect x="2" y="2" width="60" height="60" rx="17" fill="#25D366"/><path d="M14 17h36a3 3 0 0 1 3 3v19a3 3 0 0 1-3 3H27l-8 6.5V42h-5a3 3 0 0 1-3-3V20a3 3 0 0 1 3-3z" fill="#F2FBF7"/><circle cx="27" cy="29.5" r="2.6" fill="#07352B"/><circle cx="39" cy="29.5" r="2.6" fill="#07352B"/><rect x="25" y="35.5" width="16" height="2.6" rx="1.3" fill="#07352B"/></svg>
-      <span class="g-brand-name">ADVIX&#8209;MD</span>
-    </div>
-    <div class="g-nav-links">
-      <a href="#use-cases">Use Cases</a>
+<header class="l-top">
+  <div class="l-wrap l-top-inner">
+    <a class="l-brand" href="#top" aria-label="__PRODUCT_NAME__ home">
+      <span class="brand-mark"><span class="icon" data-icon="message-circle"></span></span>
+      <span>__PRODUCT_NAME__</span>
+    </a>
+    <button type="button" class="btn btn-ghost btn-icon l-menu-btn" id="lMenuBtn" aria-label="Open menu" aria-expanded="false" aria-controls="lNav"><span class="icon" data-icon="menu"></span></button>
+    <nav class="l-nav" id="lNav" aria-label="Page sections">
+      <a href="#how">How it works</a>
       <a href="#features">Features</a>
-      <a href="#api">API</a>
+      <a href="#safety">Safety</a>
+      <a href="#example">Example</a>
       <a href="#faq">FAQ</a>
-      <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener">GitHub</a>
-    </div>
-    <div class="g-nav-right">
-      <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener" class="g-btn g-btn-ghost g-btn-sm"><i data-icon="star"></i>Star</a>
-    </div>
-  </nav>
-</div>
+    </nav>
+  </div>
+</header>
 
-<main>
-  <!-- ══════════════════ HERO ══════════════════ -->
-  <section class="g-hero" id="hero">
-    <div class="container">
-      <div class="g-hero-copy">
-        <div class="g-eyebrow" style="justify-content:center;">SELF-HOSTED WHATSAPP GATEWAY</div>
-        <h1>Connect WhatsApp to<br/><span class="accent">anything, automatically.</span></h1>
-        <p class="lead">ADVIX-MD turns your WhatsApp number into a single webhook — wire it into n8n, Make, Zapier, or your own code and start automating in minutes.</p>
-        <div class="g-hero-actions">
-          <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener" class="g-btn g-btn-primary">Get Started (Free)</a>
-          <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener" class="g-btn g-btn-ghost">View Documentation</a>
+<main id="top">
+  <section class="l-hero">
+    <div class="l-wrap l-hero-grid">
+      <div class="l-hero-copy">
+        <p class="l-eyebrow">WhatsApp gateway for builders</p>
+        <h1>Connect a WhatsApp account to n8n or any backend with simple API calls</h1>
+        <p class="l-lead">Link a number once, receive every message as a signed webhook, and send replies with one HTTP request. Built-in limits and pacing reduce the risk to your number.</p>
+        <div class="l-cta">
+          <a class="btn btn-accent" href="#how">See how it works</a>
+          <a class="btn l-btn-outline" href="#example">View an example</a>
         </div>
-        <p class="g-trust-line"><b>Self-hosted</b> · <b>REST API</b> · <b>Webhook ready</b> · <b>Any platform</b> · <b>AI friendly</b></p>
       </div>
-
-      <div class="glass g-stage g-reveal">
-        <div class="g-float-badge b1 g-float-badge-el"><span class="dot2"></span>message.received</div>
-        <div class="g-float-badge b2 g-float-badge-el"><span class="dot2"></span>200 OK · webhook delivered</div>
-
-        <div class="g-stage-grid">
-          <div class="g-phone">
-            <div class="g-phone-notch"></div>
-            <div class="g-phone-screen">
-              <div class="g-phone-head">
-                <div class="g-phone-avatar"><i data-icon="user"></i></div>
-                <div><div class="who">Advix Assistant</div><div class="sub">● online</div></div>
-              </div>
-              <div class="g-phone-body">
-                <div class="g-bubble mine" id="demoB1">Any update on my order?<span class="g-tick"></span></div>
-                <div class="g-typing" id="demoTyping"><span></span><span></span><span></span></div>
-                <div class="g-bubble theirs" id="demoReply">Your order ships tomorrow morning!</div>
-                <div class="g-bubble mine" id="demoB2">Perfect, thank you!<span class="g-tick"></span></div>
-              </div>
-            </div>
-          </div>
-
-          <div class="g-mech-chain">
-            <div class="g-mech-caption">A message on WhatsApp becomes a webhook <b>instantly</b> — and whatever you build on top decides what happens next.</div>
-            <div class="g-mech-row" id="webhookFloat">
-              <div class="g-flow-node"><div class="ic"><i data-icon="message"></i></div><div class="lbl">WhatsApp</div></div>
-              <i class="g-flow-arrow" data-icon="arrowRight"></i>
-              <div class="g-flow-node"><div class="ic"><i data-icon="link"></i></div><div class="lbl">Webhook</div></div>
-              <i class="g-flow-arrow" data-icon="arrowRight"></i>
-              <div class="g-flow-node"><div class="ic"><i data-icon="settings"></i></div><div class="lbl">n8n / Make / Code</div></div>
-              <i class="g-flow-arrow" data-icon="arrowRight"></i>
-              <div class="g-flow-node"><div class="ic"><i data-icon="brain"></i></div><div class="lbl">AI / LLM</div></div>
-              <i class="g-flow-arrow" data-icon="arrowRight"></i>
-              <div class="g-flow-node"><div class="ic"><i data-icon="send"></i></div><div class="lbl">Reply</div></div>
-            </div>
-          </div>
-        </div>
+      <div class="l-hero-art" aria-hidden="true">
+        <svg viewBox="0 0 360 260" class="l-art" focusable="false">
+          <rect class="a-phone" x="14" y="52" width="82" height="156" rx="14"/>
+          <rect class="a-screen" x="24" y="72" width="62" height="116" rx="6"/>
+          <rect class="a-bubble" x="30" y="84" width="38" height="16" rx="8"/>
+          <rect class="a-bubble-out" x="42" y="108" width="38" height="16" rx="8"/>
+          <rect class="a-bubble" x="30" y="132" width="30" height="16" rx="8"/>
+          <rect class="a-box" x="140" y="82" width="82" height="96" rx="14"/>
+          <circle class="a-dot" cx="181" cy="116" r="8"/>
+          <rect class="a-line" x="156" y="140" width="50" height="6" rx="3"/>
+          <rect class="a-line" x="164" y="154" width="34" height="6" rx="3"/>
+          <rect class="a-box" x="266" y="52" width="82" height="48" rx="12"/>
+          <rect class="a-box" x="266" y="160" width="82" height="48" rx="12"/>
+          <path class="a-arrow" d="M100 130h34"/><path class="a-arrow" d="M226 118 262 84"/><path class="a-arrow" d="M226 142 262 176"/>
+          <path class="a-head" d="m128 124 6 6-6 6"/><path class="a-head" d="m252 82 10 2-2 10"/><path class="a-head" d="m254 178 8-2-2-8"/>
+        </svg>
       </div>
     </div>
   </section>
 
-  <!-- ══════════════════ LOGO STRIP ══════════════════ -->
-  <section class="g-section-tight">
-    <div class="container g-center">
-      <p style="font-size:12px;color:var(--g-mute-2);margin-bottom:26px;font-family:var(--f-mono);">Built for developers who automate with</p>
-      <div class="g-trust-strip">
-        <div class="g-trust-mark"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="6" r="3" fill="currentColor"/><circle cx="18" cy="18" r="3" fill="currentColor"/><line x1="9.5" y1="10" x2="15.5" y2="7" stroke="currentColor" stroke-width="2"/><line x1="9.5" y1="14" x2="15.5" y2="17" stroke="currentColor" stroke-width="2"/></svg><span>n8n</span></div>
-        <div class="g-trust-mark"><svg viewBox="0 0 24 24"><rect width="24" height="24" rx="7" fill="currentColor"/><path d="M6.5 7.5h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-6l-3 2.3v-2.3h-2a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1z" fill="var(--g-bg)"/></svg><span>WhatsApp</span></div>
-        <div class="g-trust-mark"><svg viewBox="0 0 24 24"><circle cx="12" cy="5.2" r="3" fill="currentColor"/><circle cx="18.8" cy="9.1" r="3" fill="currentColor"/><circle cx="18.8" cy="14.9" r="3" fill="currentColor"/><circle cx="12" cy="18.8" r="3" fill="currentColor"/><circle cx="5.2" cy="14.9" r="3" fill="currentColor"/><circle cx="5.2" cy="9.1" r="3" fill="currentColor"/></svg><span>OpenAI</span></div>
-        <div class="g-trust-mark"><i data-icon="brain"></i><span>Claude</span></div>
-        <div class="g-trust-mark"><svg viewBox="0 0 24 24"><path d="M12 2 L14 10 L22 12 L14 14 L12 22 L10 14 L2 12 L10 10 Z" fill="currentColor"/></svg><span>Gemini</span></div>
-        <div class="g-trust-mark"><i data-icon="activity"></i><span>Groq</span></div>
-        <div class="g-trust-mark"><i data-icon="brain"></i><span>Ollama</span></div>
-        <div class="g-trust-mark"><svg viewBox="0 0 24 24"><path d="M13 2 L4 14 h6 l-1 8 L20 10 h-6 z" fill="currentColor"/></svg><span>Supabase</span></div>
-        <div class="g-trust-mark"><i data-icon="database"></i><span>PostgreSQL</span></div>
-        <div class="g-trust-mark"><i data-icon="terminal"></i><span>Your Own Code</span></div>
+  <section class="l-section" id="how">
+    <div class="l-wrap">
+      <h2 class="l-h2">How it works</h2>
+      <p class="l-sub">Three steps from a fresh install to a working integration.</p>
+      <ol class="l-steps">
+        <li class="l-card"><span class="l-step-num">1</span><h3>Add a connection</h3><p>Create a connection in the dashboard, give it a name and a webhook address, and save the API key and signing secret it shows once.</p></li>
+        <li class="l-card"><span class="l-step-num">2</span><h3>Link the number</h3><p>Enter the phone number, get a pairing code, and type it into Linked devices on the phone. No QR code is needed.</p></li>
+        <li class="l-card"><span class="l-step-num">3</span><h3>Send and receive</h3><p>Incoming messages arrive at your webhook as signed JSON. Replies and other actions are plain HTTP requests with your API key.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="l-section l-alt" id="features">
+    <div class="l-wrap">
+      <h2 class="l-h2">Features</h2>
+      <p class="l-sub">What you get with every connection.</p>
+      <div class="l-grid">
+        <article class="l-card"><span class="l-icon"><span class="icon" data-icon="zap"></span></span><h3>Webhook events</h3><p>Messages, delivery updates, reactions, group changes and more, sent to your address. You choose which event types to receive.</p></article>
+        <article class="l-card"><span class="l-icon"><span class="icon" data-icon="send"></span></span><h3>Send API</h3><p>Text, images, video, audio, documents, locations, contacts and polls through simple endpoints that return clear errors.</p></article>
+        <article class="l-card"><span class="l-icon"><span class="icon" data-icon="layers"></span></span><h3>Multiple connections</h3><p>Run several numbers from one server. Each has its own key, webhook, settings and safety limits.</p></article>
+        <article class="l-card"><span class="l-icon"><span class="icon" data-icon="shield-check"></span></span><h3>Built-in safety limits</h3><p>Daily caps, pacing, a warm-up for new numbers and automatic pauses when warning signs appear.</p></article>
+        <article class="l-card"><span class="l-icon"><span class="icon" data-icon="key"></span></span><h3>Signed webhooks</h3><p>Every delivery is signed with a secret that belongs to the connection, so your receiver can check it came from here.</p></article>
+        <article class="l-card"><span class="l-icon"><span class="icon" data-icon="lock"></span></span><h3>Encrypted credentials</h3><p>Session credentials and webhook secrets are encrypted before they are stored. API keys are stored only as hashes.</p></article>
       </div>
     </div>
   </section>
 
-  <div class="container"><div class="g-divider"></div></div>
-
-  <!-- ══════════════════ OUR PRODUCT — two diagram cards ══════════════════ -->
-  <section class="g-section" id="features">
-    <div class="container">
-      <div class="g-eyebrow-block g-center"><div class="g-eyebrow">WHAT ADVIX-MD DOES</div></div>
-      <h2 class="g-head-lg g-center" style="max-width:22ch;">Way more than a webhook forwarder.</h2>
-
-      <div class="g-product-grid" style="margin-top:44px;">
-        <!-- Card 1: Automation router -->
-        <div class="glass g-product-card amber g-reveal">
-          <div class="g-chip g-chip-amber"><span class="dot"></span>Automation Router</div>
-          <h3>One number,<br/><em>every workflow.</em></h3>
-          <p class="desc">Every inbound message becomes a single structured event, with automatic retries if your receiver is temporarily down.</p>
-
-          <div class="g-diagram">
-            <div class="g-diagram-lbl">your inbound message</div>
-            <div class="g-diagram-stem"></div>
-            <div class="g-diagram-hub"><i data-icon="message"></i></div>
-            <div class="g-diagram-legend">
-              <div class="row"><i data-icon="refresh" class="icon"></i>retry &amp; backoff</div>
-              <div class="row"><i data-icon="file" class="icon"></i>structured JSON</div>
-              <div class="row"><i data-icon="image" class="icon"></i>media auto-fetch</div>
-            </div>
-            <div class="g-diagram-nodes">
-              <div class="g-diagram-node"><div class="chip"><i data-icon="link"></i></div><div class="lbl">n8n</div></div>
-              <div class="g-diagram-node"><div class="chip"><i data-icon="settings"></i></div><div class="lbl">Make · Zapier</div></div>
-              <div class="g-diagram-node"><div class="chip"><i data-icon="terminal"></i></div><div class="lbl">Your Code</div></div>
-            </div>
-          </div>
-
-          <div style="margin-top:24px;"><a href="#api" class="g-btn g-btn-ghost g-btn-sm">Learn More<i data-icon="arrowRight"></i></a></div>
-        </div>
-
-        <!-- Card 2: Gateway -->
-        <div class="glass g-product-card g-reveal">
-          <div class="g-chip g-chip-signal"><span class="dot"></span>Gateway</div>
-          <h3>All your messages.<br/><em>One webhook.</em></h3>
-          <p class="desc">Text, media, status updates, and delivery receipts all flow through the same authenticated, rate-limited endpoint.</p>
-
-          <div class="g-diagram">
-            <div class="g-diagram-lbl">WhatsApp traffic</div>
-            <div class="g-diagram-stem"></div>
-            <div class="g-diagram-hub"><i data-icon="shield"></i></div>
-            <div class="g-diagram-legend">
-              <div class="row"><i data-icon="key" class="icon"></i>API key auth</div>
-              <div class="row"><i data-icon="pulse" class="icon"></i>rate limiting</div>
-              <div class="row"><i data-icon="database" class="icon"></i>session persistence</div>
-            </div>
-            <div class="g-diagram-svc">
-              <div class="box"><b>/send/text</b>outbound</div>
-              <div class="box"><b>message.received</b>inbound</div>
-            </div>
-            <div class="g-diagram-target">→ your n8n / Make / server</div>
-          </div>
-
-          <div style="margin-top:24px;"><a href="#use-cases" class="g-btn g-btn-ghost g-btn-sm">Learn More<i data-icon="arrowRight"></i></a></div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ══════════════════ DEPLOY / SELF-HOST ══════════════════ -->
-  <section class="g-section-tight" id="deploy">
-    <div class="container g-center">
-      <div class="g-icon-badge" style="margin:0 auto 16px;width:44px;height:44px;border-radius:14px;"><i data-icon="terminal"></i></div>
-      <div class="g-eyebrow" style="justify-content:center;">SELF-HOST IN MINUTES</div>
-      <h2 class="g-head-lg" style="max-width:20ch;margin:14px auto 0;">Deploy your own gateway.<br/><em>Right now.</em></h2>
-      <p class="g-sub g-center" style="margin-top:14px;">Inspect the code, modify it, and run it on infrastructure you control — your server, your data.</p>
-
-      <div class="g-deploy-icons">
-        <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener" aria-label="GitHub"><i data-icon="gitBranch"></i></a>
-        <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener" aria-label="Deploy guide"><i data-icon="globe"></i></a>
-        <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener" aria-label="Package"><i data-icon="package"></i></a>
-      </div>
-
-      <div class="glass g-terminal g-reveal">
-        <div class="g-terminal-row">
-          <span class="cmd"><span class="muted">$</span> git clone advay254/advay-n8n-xd</span>
-          <button class="g-copy-btn" type="button" data-copy="git clone https://github.com/Advay254/ADVAY-N8N-XD.git" aria-label="Copy command"><i data-icon="copy"></i></button>
-        </div>
-      </div>
-
-      <div class="g-deploy-links">
-        <a href="#features" class="g-btn-link">Learn More<i data-icon="arrowRight" class="icon"></i></a>
-        <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener" class="g-btn-link">Deploy &amp; Setup<i data-icon="arrowRight" class="icon"></i></a>
-      </div>
-    </div>
-  </section>
-
-  <!-- ══════════════════ STATS — editorial ══════════════════ -->
-  <section class="g-section-tight">
-    <div class="container g-editorial" style="align-items:center;">
+  <section class="l-section l-dark" id="safety">
+    <div class="l-wrap l-safety">
       <div>
-        <div class="g-stat-lead"><span data-count="15" data-suffix="+">0</span></div>
-        <div class="g-stat-lead-lbl">REST endpoints, documented and ready to call</div>
+        <h2 class="l-h2">Safety comes first</h2>
+        <p class="l-sub">Automation on WhatsApp carries risk. The gateway is built to lower it, not to hide it.</p>
+        <p class="l-note">No tool can promise that a number will never be banned. These protections reduce the risk. They do not remove it.</p>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:24px;" data-reveal-group>
-        <div class="g-stat-mini"><div class="num" data-count="10" data-suffix="+">0</div><div class="lbl">Media Types</div></div>
-        <div class="g-stat-mini"><div class="num" data-count="300" data-suffix="ms">0</div><div class="lbl">Typical Response</div></div>
-        <div class="g-stat-mini"><div class="num">100%</div><div class="lbl">Self-Hosted</div></div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ══════════════════ NOT JUST N8N ══════════════════ -->
-  <section class="g-section-tight">
-    <div class="container">
-      <div class="g-agnostic">
-        <p><b style="color:var(--g-paper)">n8n is used here as the example platform</b> — but underneath, ADVIX-MD is a plain REST API. Call it from Make, Zapier, a cron job, your own backend, or anything that can send an HTTP request. Nothing locks you into n8n specifically.</p>
-      </div>
-    </div>
-  </section>
-
-  <!-- ══════════════════ USE CASES — masonry ══════════════════ -->
-  <section class="g-section" id="use-cases">
-    <div class="container">
-      <div class="g-eyebrow-block g-center"><div class="g-eyebrow">USE CASES</div></div>
-      <h2 class="g-head-lg g-center">What can you build?</h2>
-      <div class="g-masonry" style="margin-top:40px;" data-reveal-group>
-        <div class="glass glass-glow g-mcard tall g-reveal">
-          <span class="tag">Featured</span>
-          <h4><i data-icon="brain" style="color:var(--g-signal);"></i>AI Customer Support</h4>
-          <p>Automatically answer customer questions using your preferred AI model — OpenAI, Claude, Gemini, Groq, or Ollama — with full conversation context.</p>
-        </div>
-        <div class="glass g-mcard g-reveal"><h4><i data-icon="pulse" style="color:var(--g-signal);"></i>Order Notifications</h4><p>Payment confirmations, shipping updates, and reminders sent the moment something changes.</p></div>
-        <div class="glass g-mcard g-reveal"><h4><i data-icon="user" style="color:var(--g-signal);"></i>Lead Qualification</h4><p>Capture leads from a chat and push them straight into your CRM.</p></div>
-        <div class="glass g-mcard g-reveal"><h4><i data-icon="clock" style="color:var(--g-signal);"></i>Appointment Booking</h4><p>Book, confirm, and remind — without a human in the loop.</p></div>
-        <div class="glass g-mcard g-reveal"><h4><i data-icon="users" style="color:var(--g-signal);"></i>Team Notifications</h4><p>Instant alerts to a group whenever something important happens.</p></div>
-        <div class="glass g-mcard g-reveal"><h4><i data-icon="settings" style="color:var(--g-signal);"></i>AI Personal Assistant</h4><p>Control workflows, databases, and APIs from a WhatsApp chat.</p></div>
-        <div class="glass g-mcard g-reveal"><h4><i data-icon="image" style="color:var(--g-signal);"></i>Media Pipelines</h4><p>Route incoming voice notes, images, or documents into an OCR or transcription workflow.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ══════════════════ WHY CHOOSE — asymmetric editorial ══════════════════ -->
-  <section class="g-section">
-    <div class="container g-editorial">
-      <div class="g-editorial-lead">
-        <div class="g-eyebrow">WHY ADVIX-MD</div>
-        <h2 class="g-head-lg" style="margin-top:14px;">Built to get out of your way.</h2>
-        <p>No proprietary SDK, no vendor lock-in, no black box. Just a REST API and a webhook, running on infrastructure you control.</p>
-      </div>
-      <div class="g-list" data-reveal-group>
-        <div class="g-list-row"><div class="g-icon-badge"><i data-icon="link"></i></div><div class="body"><h3>One webhook</h3><p>Every incoming message becomes a single, structured event.</p></div></div>
-        <div class="g-list-row"><div class="g-icon-badge"><i data-icon="image"></i></div><div class="body"><h3>Media support</h3><p>Images, audio, documents, video, and contacts.</p></div></div>
-        <div class="g-list-row"><div class="g-icon-badge"><i data-icon="database"></i></div><div class="body"><h3>Session persistence</h3><p>Reconnects automatically after restarts with optional Postgres.</p></div></div>
-        <div class="g-list-row"><div class="g-icon-badge"><i data-icon="pulse"></i></div><div class="body"><h3>Fast delivery</h3><p>Low-latency message sending and receiving.</p></div></div>
-        <div class="g-list-row"><div class="g-icon-badge"><i data-icon="settings"></i></div><div class="body"><h3>REST API</h3><p>Simple endpoints designed for automation, not an SDK.</p></div></div>
-        <div class="g-list-row"><div class="g-icon-badge"><i data-icon="shield"></i></div><div class="body"><h3>Self-hosted</h3><p>Your server. Your data. Your control.</p></div></div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ══════════════════ API / CODE EXAMPLE ══════════════════ -->
-  <section class="g-section" id="api">
-    <div class="container g-editorial">
-      <div class="g-editorial-lead">
-        <div class="g-eyebrow">DEVELOPER-FIRST</div>
-        <h2 class="g-head-lg" style="margin-top:14px;">Simple, predictable REST calls.</h2>
-        <p>No SDK to install. One JSON body, one endpoint, one response — call it from anywhere that speaks HTTP.</p>
-        <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener" class="g-btn g-btn-ghost" style="margin-top:24px;">View API Reference<i data-icon="arrowRight"></i></a>
-      </div>
-      <div class="glass g-code g-reveal">
-        <div class="g-code-bar"><span class="lbl">POST /send/text</span><span class="lbl">JSON</span></div>
-        <pre>{
-  <span class="k">"to"</span>: <span class="s">"254712345678"</span>,
-  <span class="k">"text"</span>: <span class="s">"Hello from ADVIX-MD"</span>
-}</pre>
-      </div>
-    </div>
-  </section>
-
-  <!-- ══════════════════ CHECKLIST ══════════════════ -->
-  <section class="g-section-tight">
-    <div class="container g-center">
-      <h2 class="g-head-lg" style="max-width:24ch;margin:0 auto;">Every integration box, checked.</h2>
-      <ul class="g-check-grid" style="margin-top:30px;">
-        <li><i data-icon="check" class="ic"></i>Self-hosted</li>
-        <li><i data-icon="check" class="ic"></i>REST API</li>
-        <li><i data-icon="check" class="ic"></i>Webhook retries</li>
-        <li><i data-icon="check" class="ic"></i>Session persistence</li>
-        <li><i data-icon="check" class="ic"></i>Media auto-handling</li>
-        <li><i data-icon="check" class="ic"></i>Rate limiting</li>
-        <li><i data-icon="check" class="ic"></i>API key auth</li>
-        <li><i data-icon="check" class="ic"></i>Admin dashboard</li>
-        <li><i data-icon="check" class="ic"></i>Open source</li>
+      <ul class="l-checks">
+        <li><span class="icon" data-icon="check"></span><span><strong>Warm-up.</strong> A newly linked number starts with low daily limits that rise over its first weeks.</span></li>
+        <li><span class="icon" data-icon="check"></span><span><strong>Pacing.</strong> Messages are queued and sent with human-like gaps instead of in bursts.</span></li>
+        <li><span class="icon" data-icon="check"></span><span><strong>Fixed ceilings.</strong> Limits can be lowered per connection and can never be raised above the built-in ceilings.</span></li>
+        <li><span class="icon" data-icon="check"></span><span><strong>First-contact care.</strong> Messages to new people are capped more tightly and checked against WhatsApp first.</span></li>
+        <li><span class="icon" data-icon="check"></span><span><strong>Protected pause.</strong> If warning signs appear, sending pauses automatically and the dashboard says why and for how long.</span></li>
+        <li><span class="icon" data-icon="check"></span><span><strong>No surprises.</strong> Duplicate bulk messages are stopped, and a health rating explains how the number is doing.</span></li>
       </ul>
-      <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener" class="g-btn-link" style="margin-top:26px;justify-content:center;">View README<i data-icon="arrowRight" class="icon"></i></a>
     </div>
   </section>
 
-  <!-- ══════════════════ FAQ ══════════════════ -->
-  <section class="g-section" id="faq">
-    <div class="container">
-      <div class="g-eyebrow-block"><div class="g-eyebrow">FAQ</div></div>
-      <h2 class="g-head-lg">Common questions.</h2>
-      <div style="max-width:760px;margin-top:32px;">
-        <div class="g-faq-item">
-          <div class="g-faq-q">Can I self-host it?<i data-icon="chevronDown" class="g-faq-chev"></i></div>
-          <div class="g-faq-a"><p>Yes — that's the whole point. Deploy it to your own server, VPS, or a free-tier host like Render. Your number, your data, your control.</p></div>
+  <section class="l-section" id="example">
+    <div class="l-wrap">
+      <h2 class="l-h2">An example</h2>
+      <p class="l-sub">Send a message with one request, and receive an incoming one as a webhook.</p>
+      <div class="l-grid l-grid-2">
+        <div>
+          <h3 class="l-h3">Send a text message</h3>
+          <div class="code"><pre><code>curl -X POST https://your-gateway.example.com/send/text \
+  -H "X-API-Key: YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "to": "254712345678",
+    "text": "Hello from the gateway"
+  }'</code></pre><button type="button" class="btn btn-ghost btn-icon code-copy" data-copy="curl" aria-label="Copy the request"><span class="icon" data-icon="copy"></span></button></div>
         </div>
-        <div class="g-faq-item">
-          <div class="g-faq-q">Does it work with n8n?<i data-icon="chevronDown" class="g-faq-chev"></i></div>
-          <div class="g-faq-a"><p>Yes. Every message can trigger an n8n workflow via webhook, and n8n's HTTP Request node can call any endpoint back.</p></div>
-        </div>
-        <div class="g-faq-item">
-          <div class="g-faq-q">Do I have to use n8n?<i data-icon="chevronDown" class="g-faq-chev"></i></div>
-          <div class="g-faq-a"><p>Not at all. It's a plain REST API and webhook — use Make, Zapier, a script, or anything that can send HTTP requests.</p></div>
-        </div>
-        <div class="g-faq-item">
-          <div class="g-faq-q">Can I send images?<i data-icon="chevronDown" class="g-faq-chev"></i></div>
-          <div class="g-faq-a"><p>Yes — images, audio (including voice notes), video, and documents, all via the same simple endpoint pattern.</p></div>
-        </div>
-        <div class="g-faq-item">
-          <div class="g-faq-q">Can I use AI?<i data-icon="chevronDown" class="g-faq-chev"></i></div>
-          <div class="g-faq-a"><p>Absolutely. Connect OpenAI, Claude, Gemini, Groq, Ollama, or any HTTP API from whatever platform receives the webhook.</p></div>
-        </div>
-        <div class="g-faq-item">
-          <div class="g-faq-q">Does it expose REST APIs?<i data-icon="chevronDown" class="g-faq-chev"></i></div>
-          <div class="g-faq-a"><p>Yes — sending messages, managing chats, groups, contacts, and status updates are all plain REST endpoints.</p></div>
-        </div>
-        <div class="g-faq-item">
-          <div class="g-faq-q">Can I connect more than one WhatsApp number?<i data-icon="chevronDown" class="g-faq-chev"></i></div>
-          <div class="g-faq-a"><p>Multi-number support is on the roadmap — up to 3 numbers per instance, each with its own webhook, managed from the admin dashboard.</p></div>
+        <div>
+          <h3 class="l-h3">Receive a message</h3>
+          <div class="code"><pre><code>{
+  "event": "message.received",
+  "connectionName": "sales",
+  "timestamp": 1760000000000,
+  "data": {
+    "senderPhone": "254712345678",
+    "pushName": "Amina",
+    "type": "text",
+    "text": "Hi, is this still available?"
+  }
+}</code></pre><button type="button" class="btn btn-ghost btn-icon code-copy" data-copy="payload" aria-label="Copy the payload"><span class="icon" data-icon="copy"></span></button></div>
         </div>
       </div>
+      <p class="l-fine">The payload above is shortened. Each delivery carries the headers X-ADVIX-Timestamp and X-ADVIX-Signature so your receiver can verify it.</p>
     </div>
   </section>
 
-  <!-- ══════════════════ FINAL CTA ══════════════════ -->
-  <section class="g-section" style="text-align:center;">
-    <div class="container">
-      <h2 class="g-head-lg" style="max-width:18ch;margin:0 auto 16px;">Ready to automate WhatsApp?</h2>
-      <p style="max-width:48ch;margin:0 auto 30px;font-size:15px;">Deploy ADVIX-MD and start building AI agents, customer support bots, and workflow automations today.</p>
-      <div class="g-hero-actions" style="justify-content:center;">
-        <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener" class="g-btn g-btn-primary">Get Started (Free)</a>
-        <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener" class="g-btn g-btn-ghost">View Documentation</a>
+  <section class="l-section l-alt" id="faq">
+    <div class="l-wrap l-narrow">
+      <h2 class="l-h2">Questions</h2>
+      <div class="l-faq">
+        <details><summary>Can my number get banned?</summary><p>Yes, it can. WhatsApp does not offer an official API for personal accounts, so any tool that automates one carries some risk, including this one. The gateway reduces the risk with warm-up, pacing, caps and automatic pauses, but it cannot remove it. Use a number you can afford to lose while you are testing, and avoid unsolicited bulk messaging.</p></details>
+        <details><summary>Is this an official WhatsApp product?</summary><p>No. It uses an unofficial way of connecting to a normal WhatsApp account. It is not affiliated with or endorsed by WhatsApp or Meta, and WhatsApp can change how its service works at any time, which may break things until the gateway is updated.</p></details>
+        <details><summary>How do I link a number?</summary><p>In the dashboard you enter the phone number and receive a pairing code. On the phone you open Linked devices, choose to link with a phone number instead, and type the code.</p></details>
+        <details><summary>What happens to received media?</summary><p>If media download is on, a file is saved briefly and the webhook carries a link to it. The link works for 7 minutes, then the file is deleted for good.</p></details>
+        <details><summary>Can I run more than one number?</summary><p>Yes. Each connection has its own key, webhook, settings and limits. The number of connections you can create is set in the dashboard.</p></details>
       </div>
     </div>
   </section>
 </main>
 
-<footer class="g-footer">
-  <div class="g-foot-grid">
-    <div>
-      <div class="g-foot-brand">
-        <svg viewBox="0 0 64 64"><rect x="2" y="2" width="60" height="60" rx="17" fill="#25D366"/><path d="M14 17h36a3 3 0 0 1 3 3v19a3 3 0 0 1-3 3H27l-8 6.5V42h-5a3 3 0 0 1-3-3V20a3 3 0 0 1 3-3z" fill="#F2FBF7"/><circle cx="27" cy="29.5" r="2.6" fill="#07352B"/><circle cx="39" cy="29.5" r="2.6" fill="#07352B"/><rect x="25" y="35.5" width="16" height="2.6" rx="1.3" fill="#07352B"/></svg>
-        <span>ADVIX-MD</span>
-      </div>
-      <p class="g-foot-tag">Open source WhatsApp automation gateway for developers.</p>
-      <div class="g-foot-social">
-        <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener" aria-label="GitHub"><i data-icon="externalLink"></i></a>
-      </div>
-    </div>
-    <div class="g-foot-col">
-      <h4>Product</h4>
-      <a href="#features">Features</a>
-      <a href="#use-cases">Use Cases</a>
-      <a href="#api">API</a>
-      <a href="#deploy">Self-Host</a>
-    </div>
-    <div class="g-foot-col">
-      <h4>Resources</h4>
-      <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener">Documentation</a>
-      <a href="https://github.com/Advay254/ADVAY-N8N-XD#readme" target="_blank" rel="noopener">API Reference</a>
-      <a href="#faq">FAQ</a>
-    </div>
-    <div class="g-foot-col">
-      <h4>Project</h4>
-      <a href="https://github.com/Advay254/ADVAY-N8N-XD" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://github.com/Advay254/ADVAY-N8N-XD/issues" target="_blank" rel="noopener">Issues</a>
-    </div>
+<footer class="l-foot">
+  <div class="l-wrap l-foot-inner">
+    <span class="l-brand-plain">__PRODUCT_NAME__</span>
+    <p>Not affiliated with or endorsed by WhatsApp or Meta.</p>
   </div>
-  <div class="g-foot-bottom">
-    <span style="display:flex;align-items:center;gap:8px;"><span class="g-dot" id="healthDot"></span><span id="healthTxt">Checking system status…</span></span>
-    <span>Open source, self-hosted, and yours to run.</span>
-  </div>
-  <div class="g-foot-wordmark">ADVIX-MD</div>
 </footer>
 
-<nav class="glass g-bottom-nav">
-  <a class="g-bn-item active" data-section="hero" href="#hero"><i data-icon="grid"></i>Home</a>
-  <a class="g-bn-item" data-section="use-cases" href="#use-cases"><i data-icon="message"></i>Use Cases</a>
-  <a class="g-bn-item" data-section="features" href="#features"><i data-icon="pulse"></i>Features</a>
-  <a class="g-bn-item" data-section="api" href="#api"><i data-icon="link"></i>API</a>
-  <a class="g-bn-item" data-section="faq" href="#faq"><i data-icon="book"></i>FAQ</a>
-</nav>
-
-<script src="/assets/js/icons.js"></script>
-<script src="/assets/js/landing.js"></script>
+<script type="module" src="/assets/js/landing.js?v=1.3.0"></script>
 </body>
 </html>
