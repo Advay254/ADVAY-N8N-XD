@@ -9,7 +9,7 @@
 const router = require('express').Router({ mergeParams: true });
 const { checkConnection }  = require('../middleware');
 const { getMessage }       = require('../store');
-const { uploadSingleFile, fetchUrlMedia } = require('../media');
+const { uploadSingleFile, fetchUrlMedia, prepareAudio } = require('../media');
 const { maxMediaBytes }    = require('../db/connections');
 const { route }            = require('../http');
 const safety               = require('../safety');
@@ -86,10 +86,12 @@ router.post('/audio', checkConnection, uploadSingleFile, route('POST /send/audio
   const ptt = V.bool(b.ptt, 'ptt');
   const qid = optQuotedId(b);
   early(req, to);
-  const { buffer, mimetype } = await mediaBuffer(req, b);
+  const media = await mediaBuffer(req, b);
+  // A voice note (ptt) must be Ogg Opus or WhatsApp accepts it and never shows it.
+  const audio = prepareAudio(media.buffer, media.mimetype, ptt);
   await dispatch(req, res, {
-    action: 'message', to, fingerprint: fingerprint('audio', buffer),
-    run: (sock) => sock.sendMessage(to, { audio: buffer, mimetype: mimetype || 'audio/mp4', ptt }, quoted(to, qid, req.connId)),
+    action: 'message', to, fingerprint: fingerprint('audio', audio.buffer),
+    run: (sock) => sock.sendMessage(to, { audio: audio.buffer, mimetype: audio.mimetype, ptt: audio.ptt }, quoted(to, qid, req.connId)),
   });
 }));
 
