@@ -1,6 +1,6 @@
 {
   "name": "advix-md",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "WhatsApp to n8n HTTP gateway built on Baileys",
   "main": "index.js",
   "scripts": {

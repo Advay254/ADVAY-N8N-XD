@@ -102,7 +102,7 @@ The ban protection limits are not environment variables on purpose: they are fix
 6. The screen switches to Connected. The link is stored encrypted in the database and survives redeploys.
 7. Open the connection and use the Webhook and keys tab to choose which events are forwarded (presence and contact updates are off by default), whether inbound media is downloaded, and the maximum file size (default 20 MB, never more than 50 MB).
 
-The dashboard has four places: Connections (the list and the detail page with Overview, Webhook and keys, Activity, Auto status and Danger zone tabs), Settings, and Account. Settings holds the global values stored in the database: the maximum number of connections (1 to 50, the `MAX_CONNECTIONS` variable is only the starting value), the largest media file any connection may accept (1 to 50 MB) and the webhook retry count (1 to 10). Account shows who is signed in and when the 6 hour session ends.
+The dashboard has these places: Connections (the list and the detail page with Overview, Webhook and keys, Activity, Auto status and Danger zone tabs), Chats, Contacts, Groups, Status, API reference, Safety guide, Settings, and Account. Chats, Contacts, Groups and Status act on one connection at a time, chosen with the switcher in the top bar (the choice is kept in the page address and in the browser). They show a button to the right place when no connection exists or the chosen one is not connected. Every send shows its safety result in plain words (sent, queued with the reason and wait, or refused with the reason and retry time), and usage bars show the limits. History is limited to what arrived since the connection started. The API reference page lists every route with copyable curl and n8n examples, and the Safety guide reads its numbers from the server. Settings holds the global values stored in the database: the maximum number of connections (1 to 50, the `MAX_CONNECTIONS` variable is only the starting value), the largest media file any connection may accept (1 to 50 MB) and the webhook retry count (1 to 10). Account shows who is signed in and when the 6 hour session ends.
 
 A number that has just been linked starts its [warm-up](#warm-up-by-connection-age) from day 1. Reconnecting an already linked number never restarts it.
 
@@ -254,8 +254,11 @@ Media can be sent as a multipart upload (`file` field) or as JSON with a `url` f
 | Method | Endpoint | Notes |
 |---|---|---|
 | GET | `/chats` | `?limit=50&offset=0` |
+| GET | `/chats/overview` | Chat list with names, previews, unread count and pinned, muted, archived flags. `?filter=all\|direct\|groups\|archived&search=&limit=&offset=` |
 | GET | `/chats/:chatId` | Single chat from the in-memory store |
 | GET | `/chats/:chatId/messages` | `?limit=20` (last messages from memory) |
+| GET | `/chats/:chatId/conversation` | `?limit=50`. Plain messages, oldest first, reactions folded in, media described (type, name, size) |
+| POST | `/chats/:chatId/messages/:messageId/media` | Downloads that received file now and answers with a signed link valid for a few minutes (the file is deleted after 7 minutes) |
 | POST | `/chats/:chatId/read` | Body `{ messageId }`. Explicit read receipt. |
 | PUT | `/chats/:chatId/archive` | Body `{ archive: true }` |
 | PUT | `/chats/:chatId/mute` | Body `{ mute: true, muteEndTime? }` |
@@ -280,7 +283,7 @@ The in-memory store keeps contacts, chats, recent messages and received statuses
 
 | Method | Endpoint | Notes |
 |---|---|---|
-| GET | `/groups` | The groups this connection belongs to. Cached for 5 minutes; `?refresh=1` forces a refresh, which counts as one lookup. |
+| GET | `/groups` | The groups this connection belongs to, with the connection's own role in each (`role`: member, admin or superadmin). Cached for 5 minutes; `?refresh=1` forces a refresh, which counts as one lookup. |
 | POST | `/groups` | Body `{ subject, participants: ["jid", ...] }`. Counts against groups created per day. |
 | GET | `/groups/:groupId` | Full group metadata. Counted as a lookup. |
 | PUT | `/groups/:groupId/subject` | Body `{ subject }` |
@@ -303,6 +306,7 @@ The in-memory store keeps contacts, chats, recent messages and received statuses
 | POST | `/status/like` | Body `{ statusOwnerJid, messageId }` |
 | POST | `/status/reply` | Body `{ statusOwnerJid, messageId, text }` |
 | GET | `/status/received` | Statuses received by this connection, newest first (`?limit=50`, in memory, bounded) |
+| POST | `/status/received/:messageId/media` | Downloads that status file now and answers with a signed link valid for a few minutes |
 | GET | `/status/privacy` | Whether read receipts are on |
 | POST | `/status/privacy/read-receipts` | Body `{ enabled }` |
 
@@ -364,6 +368,7 @@ These routes use the same authentication as the others (the connection key, or t
 | Method | Endpoint | Notes |
 |---|---|---|
 | GET | `/settings` | Current values, allowed ranges, the fixed media retention (7 minutes) and the notices the dashboard shows |
+| GET | `/settings/safety-limits` | The built-in safety limits (the same content as `/safety/limits`, without needing a connection). Used by the Safety guide. |
 | PUT | `/settings` | Body `{ maxConnections?, maxMediaMb?, webhookRetries? }`. Values outside the ranges are refused. |
 
 ### Managing connections (dashboard login only)
