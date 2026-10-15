@@ -238,7 +238,7 @@ Every send goes through the [safety engine](#ban-protection) and can answer `200
 | POST | `/send/text` | `to`, `text`, `quotedMessageId?` |
 | POST | `/send/image` | `to`, `file` or `url`, `caption?`, `viewOnce?`, `quotedMessageId?` |
 | POST | `/send/video` | `to`, `file` or `url`, `caption?`, `viewOnce?`, `quotedMessageId?` |
-| POST | `/send/audio` | `to`, `file` or `url`, `ptt?`, `quotedMessageId?` |
+| POST | `/send/audio` | `to`, `file` or `url`, `ptt?`, `quotedMessageId?`. With `ptt=true` (voice note) the file must be Ogg Opus; anything else is refused with a clear error (the gateway does not convert audio). |
 | POST | `/send/document` | `to`, `file` or `url`, `filename?`, `mimetype?`, `caption?`, `quotedMessageId?` |
 | POST | `/send/reaction` | `to`, `messageId`, `emoji` (empty string removes) |
 | POST | `/send/location` | `to`, `latitude`, `longitude`, `name?`, `address?` |
@@ -531,7 +531,7 @@ Webhook Trigger (ADVIX-MD posts here)
 
 Send a PDF: `POST /send/document` with `{ "to": "254712345678", "url": "https://yoursite.com/invoice-001.pdf", "filename": "Invoice-001.pdf", "mimetype": "application/pdf" }`.
 
-Voice note: `POST /send/audio` as multipart with `file`, `to` and `ptt=true`.
+Voice note: `POST /send/audio` as multipart with `file`, `to` and `ptt=true`. The file must be Ogg Opus (`.ogg`). WhatsApp accepts any other format and returns a message id, but the phone never shows it, so the gateway refuses it (it does not convert audio). Convert before sending, for example: `ffmpeg -i in.mp3 -c:a libopus -b:a 32k -ar 48000 -ac 1 out.ogg`.
 
 Track delivery: trigger on `message.status` and switch on `data.status` (`delivered`, `read`, `played`).
 
