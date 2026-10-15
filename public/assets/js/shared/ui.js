@@ -441,3 +441,108 @@ export function dataTable(columns, rows) {
   }))));
   return el('div', { class: 'table-wrap' }, el('table', { class: 'table' }, head, body));
 }
+
+// ---------- Components added for the workspace screens ----------
+
+// Round avatar with the first letters of a name (or the last digits of a number).
+export function avatarInitials(name, large) {
+  const clean = String(name || '').replace(/[^\p{L}\p{N} ]/gu, ' ').trim();
+  const parts = clean.split(/\s+/).filter(Boolean);
+  let text = '?';
+  if (parts.length > 1) text = (parts[0][0] + parts[1][0]).toUpperCase();
+  else if (parts.length === 1) text = /^\d+$/.test(parts[0]) ? parts[0].slice(-2) : parts[0].slice(0, 2).toUpperCase();
+  return el('span', { class: `avatar${large ? ' avatar-lg' : ''}`, 'aria-hidden': 'true', text });
+}
+
+// Search field with a magnifier. onInput fires after a short pause in typing.
+export function searchBox({ label, placeholder, onInput, delay }) {
+  const fid = nextId('search');
+  const input = el('input', { class: 'input', id: fid, type: 'search', placeholder: placeholder || 'Search', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': label || 'Search' });
+  let timer = null;
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (onInput) onInput(input.value.trim()); }, delay === undefined ? 250 : delay);
+  });
+  return { node: el('div', { class: 'search' }, icon('search'), input), input };
+}
+
+// A row of filter chips. items: [{ id, label }]. Calls onSelect(id).
+export function filterChips(items, activeId, onSelect, label) {
+  const group = el('div', { class: 'cluster', role: 'group', 'aria-label': label || 'Filter' });
+  const buttons = items.map((it) => {
+    const b = el('button', { type: 'button', class: `chip chip-btn${it.id === activeId ? ' is-active' : ''}`, 'aria-pressed': it.id === activeId ? 'true' : 'false', text: it.label });
+    b.addEventListener('click', () => {
+      buttons.forEach((x) => { const on = x === b; x.classList.toggle('is-active', on); x.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+      onSelect(it.id);
+    });
+    return b;
+  });
+  buttons.forEach((b) => group.append(b));
+  return group;
+}
+
+// A small menu opened from a "more" button. items: [{ label, icon, onClick, danger }].
+export function actionMenu({ label, items }) {
+  const btn = el('button', { class: 'btn btn-ghost btn-icon', type: 'button', 'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-label': label || 'Actions' }, icon('more-vertical'));
+  const panel = el('div', { class: 'menu-panel', hidden: true });
+  const root = el('div', { class: 'menu' }, btn, panel);
+  function set(open) { panel.hidden = !open; btn.setAttribute('aria-expanded', open ? 'true' : 'false'); }
+  items.filter((i) => !i.hidden).forEach((i) => {
+    const b = el('button', { class: `menu-item${i.danger ? ' menu-item-danger' : ''}`, type: 'button' }, i.icon ? icon(i.icon) : null, i.label);
+    b.addEventListener('click', () => { set(false); i.onClick(); });
+    panel.append(b);
+  });
+  btn.addEventListener('click', (e) => { e.stopPropagation(); set(panel.hidden); });
+  document.addEventListener('click', (e) => { if (!panel.hidden && !root.contains(e.target)) set(false); });
+  root.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.hidden) { set(false); btn.focus(); } });
+  return root;
+}
+
+// Previous and next buttons with a "Showing a to b of n" line.
+export function pager({ total, offset, limit, onPage }) {
+  const from = total ? offset + 1 : 0;
+  const to = Math.min(total, offset + limit);
+  const prev = button('Previous', { kind: 'secondary', small: true, icon: 'chevron-left', disabled: offset <= 0, onClick: () => onPage(Math.max(0, offset - limit)) });
+  const next = button('Next', { kind: 'secondary', small: true, disabled: offset + limit >= total, onClick: () => onPage(offset + limit) });
+  next.append(icon('chevron-right'));
+  return el('div', { class: 'cluster-between pager' }, el('span', { class: 'help', text: `Showing ${from} to ${to} of ${total}` }), el('div', { class: 'cluster' }, prev, next));
+}
+
+// 90 -> "2 minutes", 3 -> "3 seconds".
+export function fmtWait(seconds) {
+  const s = Math.max(1, Math.round(Number(seconds) || 0));
+  if (s < 60) return `${s} second${s === 1 ? '' : 's'}`;
+  const m = Math.ceil(s / 60);
+  if (m < 60) return `${m} minute${m === 1 ? '' : 's'}`;
+  const h = Math.floor(m / 60), r = m % 60;
+  return r ? `${h} hour${h === 1 ? '' : 's'} ${r} minutes` : `${h} hour${h === 1 ? '' : 's'}`;
+}
+
+// Runs an action that goes through the safety engine and turns the answer into
+// { kind: 'sent' | 'queued' | 'refused' | 'error', ... } for safetyResult().
+export async function runSafe(work) {
+  try {
+    const d = await work();
+    if (d && d.queued) return { kind: 'queued', reason: d.reason || '', waitSeconds: d.estimatedWaitSeconds || 0, data: d };
+    return { kind: 'sent', data: d };
+  } catch (err) {
+    const data = err && err.data;
+    if (data && data.rule) return { kind: 'refused', message: err.message, retrySeconds: data.retryAfterSeconds || 0, rule: data.rule, error: err };
+    return { kind: 'error', message: err && err.message ? err.message : 'Something went wrong.', error: err };
+  }
+}
+
+// The plain-words result of a send: sent, queued (with the reason and the
+// expected wait) or refused (with the reason and when to retry).
+export function safetyResult(o) {
+  if (o.kind === 'sent') return banner('success', 'Sent', 'It went out at a human-like pace, inside this number\'s safety limits.');
+  if (o.kind === 'queued') {
+    const why = o.reason ? `${o.reason} ` : '';
+    return banner('info', 'Queued', `${why}Expected wait: about ${fmtWait(o.waitSeconds)}. The outcome shows in Activity.`);
+  }
+  if (o.kind === 'refused') {
+    const retry = o.retrySeconds ? ` You can try again in about ${fmtWait(o.retrySeconds)}.` : '';
+    return banner('warning', 'Not sent', `${o.message}${retry}`);
+  }
+  return banner('danger', 'Could not complete', o.message);
+}
