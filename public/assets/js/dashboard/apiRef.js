@@ -1,0 +1,216 @@
+// API reference, written for the connection model: every connection has its own
+// API key, and every call acts on that one connection. The page needs no
+// connection of its own.
+
+import {
+  el, mount, card, pageHeader, emptyState, searchBox, badge, codeBlock, banner, kvList, errorState,
+} from '../shared/ui.js';
+import { api } from './api.js';
+
+const BASE_URL = window.location.origin;
+const KEY = 'YOUR_API_KEY';
+const to = ['to', 'text', 'Phone number with country code, or a chat id.'];
+const quoted = ['quotedMessageId', 'text, optional', 'Reply to an earlier message.'];
+const media = [['file', 'file', 'Upload the file (multipart form), or'], ['url', 'text', 'an address the server downloads.']];
+
+// method, path, summary, fields [[name, type, note]], body (example JSON or null), note
+const GROUPS = [
+  { id: 'send', title: 'Send', items: [
+    ['POST', '/send/text', 'Send a text message.', [to, ['text', 'text', 'Up to 20000 characters.'], quoted], { to: '254700000000', text: 'Hello' }],
+    ['POST', '/send/image', 'Send an image.', [to, ...media, ['caption', 'text, optional', ''], ['viewOnce', 'true or false, optional', '']], { to: '254700000000', url: 'https://example.com/photo.jpg', caption: 'Photo' }],
+    ['POST', '/send/video', 'Send a video.', [to, ...media, ['caption', 'text, optional', ''], ['viewOnce', 'true or false, optional', '']], { to: '254700000000', url: 'https://example.com/clip.mp4' }],
+    ['POST', '/send/audio', 'Send audio or a voice note.', [to, ...media, ['ptt', 'true or false, optional', 'true sends it as a voice note.']], { to: '254700000000', url: 'https://example.com/voice.ogg', ptt: true }],
+    ['POST', '/send/document', 'Send a document.', [to, ...media, ['filename', 'text, optional', ''], ['mimetype', 'text, optional', ''], ['caption', 'text, optional', '']], { to: '254700000000', url: 'https://example.com/file.pdf', filename: 'file.pdf' }],
+    ['POST', '/send/reaction', 'React to a message. An empty emoji removes the reaction.', [to, ['messageId', 'text', ''], ['emoji', 'text', 'Any single reaction.']], { to: '254700000000', messageId: 'MESSAGE_ID', emoji: 'REACTION' }],
+    ['POST', '/send/location', 'Send a location.', [to, ['latitude', 'number', ''], ['longitude', 'number', ''], ['name', 'text, optional', ''], ['address', 'text, optional', '']], { to: '254700000000', latitude: -0.4, longitude: 37.65, name: 'Meeting point' }],
+    ['POST', '/send/contact', 'Send a contact card.', [to, ['contactName', 'text', ''], ['contactPhone', 'text', 'Digits with country code.']], { to: '254700000000', contactName: 'Amy', contactPhone: '254711111111' }],
+    ['POST', '/send/poll', 'Send a poll.', [to, ['question', 'text', ''], ['options', 'list of text', '2 to 12 options.'], ['multiSelect', 'true or false, optional', '']], { to: '254700000000', question: 'Lunch?', options: ['Yes', 'No'] }],
+    ['POST', '/send/typing', 'Show "typing" for a moment. Not counted as a message.', [to, ['duration', 'milliseconds, optional', '100 to 10000.']], { to: '254700000000', duration: 3000 }],
+    ['POST', '/send/read', 'Mark a message as read.', [['chatId', 'text', ''], ['messageId', 'text', ''], ['participant', 'text, optional', 'Needed for groups.']], { chatId: '254700000000', messageId: 'MESSAGE_ID' }],
+  ] },
+  { id: 'chats', title: 'Chats', items: [
+    ['GET', '/chats', 'Raw list of chats seen since the connection started.', [['limit', 'number, optional', 'Up to 200.'], ['offset', 'number, optional', '']], null],
+    ['GET', '/chats/overview', 'Chat list with names, previews and flags.', [['filter', 'all, direct, groups or archived', ''], ['search', 'text, optional', ''], ['limit', 'number, optional', ''], ['offset', 'number, optional', '']], null],
+    ['GET', '/chats/CHAT_ID', 'One chat.', [], null],
+    ['GET', '/chats/CHAT_ID/messages', 'Raw recent messages of a chat.', [['limit', 'number, optional', 'Up to 100.']], null],
+    ['GET', '/chats/CHAT_ID/conversation', 'The conversation as plain messages with reactions folded in.', [['limit', 'number, optional', 'Up to 50.']], null, 'Only messages seen since the connection started are available.'],
+    ['POST', '/chats/CHAT_ID/messages/MESSAGE_ID/media', 'Download a received file and get a signed link.', [], null, 'The link works for a few minutes. Files are deleted 7 minutes after they are downloaded; after that the link answers 410.'],
+    ['POST', '/chats/CHAT_ID/read', 'Mark a message as read.', [['messageId', 'text', ''], ['participant', 'text, optional', '']], { messageId: 'MESSAGE_ID' }],
+    ['PUT', '/chats/CHAT_ID/archive', 'Archive or unarchive.', [['archive', 'true or false', '']], { archive: true }],
+    ['PUT', '/chats/CHAT_ID/mute', 'Mute or unmute.', [['mute', 'true or false', ''], ['muteEndTime', 'time in milliseconds, optional', 'Up to one year ahead. Default 8 hours.']], { mute: true }],
+    ['PUT', '/chats/CHAT_ID/pin', 'Pin or unpin.', [['pin', 'true or false', '']], { pin: true }],
+    ['DELETE', '/chats/CHAT_ID', 'Delete a chat from the phone.', [], null],
+  ] },
+  { id: 'contacts', title: 'Contacts', items: [
+    ['GET', '/contacts', 'Contacts known to the connection.', [['search', 'text, optional', ''], ['limit', 'number, optional', 'Up to 500.'], ['offset', 'number, optional', '']], null],
+    ['GET', '/contacts/blocklist', 'Blocked contacts.', [], null, 'Counts as a lookup.'],
+    ['GET', '/contacts/CONTACT/profilepic', 'Profile picture address.', [], null, 'Counts as a lookup.'],
+    ['GET', '/contacts/CONTACT/status', 'The About text.', [], null, 'Counts as a lookup.'],
+    ['GET', '/contacts/CONTACT/exists', 'Whether a number is on WhatsApp.', [], null, 'Counted per hour. Checking many numbers quickly is a common reason for restrictions.'],
+    ['POST', '/contacts/CONTACT/block', 'Block or unblock.', [['block', 'true or false', '']], { block: true }],
+  ] },
+  { id: 'groups', title: 'Groups', items: [
+    ['GET', '/groups', 'Groups of the connection, from a saved list.', [['refresh', '1, optional', 'Forces a refresh. Counts as a lookup.']], null],
+    ['POST', '/groups', 'Create a group.', [['subject', 'text', 'Up to 100 characters.'], ['participants', 'list of text', 'Numbers with country code.']], { subject: 'Team', participants: ['254700000001'] }, 'Limited per day.'],
+    ['GET', '/groups/GROUP_ID', 'Group details and members.', [], null, 'Counts as a lookup.'],
+    ['PUT', '/groups/GROUP_ID/subject', 'Rename a group.', [['subject', 'text', '']], { subject: 'New name' }],
+    ['PUT', '/groups/GROUP_ID/description', 'Change the description.', [['description', 'text', '']], { description: 'About this group' }],
+    ['POST', '/groups/GROUP_ID/participants', 'Add, remove, promote or demote members.', [['participants', 'list of text', ''], ['action', 'add, remove, promote or demote', '']], { participants: ['254700000001'], action: 'add' }, 'Adding and removing are limited per day, each person counts.'],
+    ['GET', '/groups/GROUP_ID/invite', 'Get the invite link.', [], null],
+    ['DELETE', '/groups/GROUP_ID/invite', 'Revoke the invite link.', [], null],
+    ['PUT', '/groups/GROUP_ID/settings', 'Who can send or edit.', [['setting', 'announcement, not_announcement, locked or unlocked', '']], { setting: 'announcement' }],
+    ['DELETE', '/groups/GROUP_ID/leave', 'Leave the group.', [], null],
+  ] },
+  { id: 'status', title: 'Status', items: [
+    ['GET', '/status/received', 'Statuses received since the connection started.', [['limit', 'number, optional', 'Up to 200.']], null],
+    ['POST', '/status/received/MESSAGE_ID/media', 'Download a received status file and get a signed link.', [], null, 'The link works for a few minutes.'],
+    ['POST', '/status/text', 'Post a text status.', [['text', 'text', 'Up to 700 characters.'], ['backgroundColor', 'hex colour, optional', 'For example #0B6B54.'], ['font', 'number, optional', '0 to 10.']], { text: 'Hello', backgroundColor: '#0B6B54' }, 'Limited per day.'],
+    ['POST', '/status/image', 'Post an image status.', [...media, ['caption', 'text, optional', '']], { url: 'https://example.com/photo.jpg', caption: 'Hi' }, 'Limited per day.'],
+    ['POST', '/status/video', 'Post a video status.', [...media, ['caption', 'text, optional', '']], { url: 'https://example.com/clip.mp4' }, 'Limited per day.'],
+    ['POST', '/status/view', 'View a status.', [['messageId', 'text', ''], ['participant', 'text', 'Who posted it.']], { messageId: 'MESSAGE_ID', participant: '254700000000' }],
+    ['POST', '/status/like', 'Like a status with a heart.', [['messageId', 'text', ''], ['statusOwnerJid', 'text', 'Who posted it.']], { messageId: 'MESSAGE_ID', statusOwnerJid: '254700000000' }],
+    ['POST', '/status/react', 'React to a status with a reaction you supply.', [['messageId', 'text', ''], ['statusOwnerJid', 'text', ''], ['emoji', 'text', '']], { messageId: 'MESSAGE_ID', statusOwnerJid: '254700000000', emoji: 'REACTION' }],
+    ['POST', '/status/reply', 'Reply to a status.', [['messageId', 'text', ''], ['statusOwnerJid', 'text', ''], ['text', 'text', '']], { messageId: 'MESSAGE_ID', statusOwnerJid: '254700000000', text: 'Nice' }],
+    ['GET', '/status/privacy', 'Whether read receipts are on.', [], null],
+    ['POST', '/status/privacy/read-receipts', 'Turn read receipts on or off.', [['enabled', 'true or false', 'One setting for chats and statuses.']], { enabled: true }],
+  ] },
+  { id: 'connection', title: 'Connection and safety', items: [
+    ['GET', '/session', 'State of this connection.', [], null],
+    ['POST', '/session/reconnect', 'Reconnect a connection that stopped.', [], null],
+    ['POST', '/session/logout', 'Unlink the number.', [], null],
+    ['GET', '/safety', 'Today\'s usage against the limits, warm-up stage and health.', [], null],
+    ['GET', '/safety/limits', 'The real limits that are built in.', [], null],
+    ['GET', '/safety/queue/QUEUE_ID', 'State of a queued action.', [], null],
+    ['GET', '/activity', 'Recent events, newest first.', [['limit', 'number, optional', 'Up to 300.']], null],
+    ['GET', '/autostatus/settings', 'Auto status settings.', [], null],
+    ['PUT', '/autostatus/settings', 'Change auto status settings.', [['autoView', 'true or false', 'More fields are listed by GET /autostatus/settings.']], { autoView: true }],
+    ['GET', '/autostatus/summary', 'What auto status did today and what is next.', [], null],
+    ['GET', '/autostatus/recent', 'Recent automatic actions.', [['limit', 'number, optional', '']], null],
+    ['GET', '/health', 'Server health. Needs no key.', [], null],
+  ] },
+];
+
+const FALLBACK_EVENTS = ['message.received', 'message.status', 'message.reaction', 'message.deleted', 'message.edited', 'status.received', 'group.participants.update', 'group.updated', 'call.received', 'contact.updated', 'presence.update', 'status.auto_viewed', 'status.auto_liked'];
+
+const METHOD_KIND = { GET: 'info', POST: 'success', PUT: 'warning', DELETE: 'danger' };
+
+function curlFor(method, path, body) {
+  const url = `${BASE_URL}${path}`;
+  const lines = [`curl -X ${method} "${url}" \\`, `  -H "X-API-Key: ${KEY}"`];
+  if (body) { lines[1] += ' \\'; lines.push('  -H "Content-Type: application/json" \\', `  -d '${JSON.stringify(body)}'`); }
+  return lines.join('\n');
+}
+function n8nFor(method, path, body) {
+  const lines = [`Method: ${method}`, `URL: ${BASE_URL}${path}`, `Header: X-API-Key = ${KEY}`];
+  if (body) lines.push('Send Body: on, Body Content Type: JSON', `JSON: ${JSON.stringify(body)}`);
+  return lines.join('\n');
+}
+
+function endpoint([method, path, summary, fields, body, note]) {
+  const d = el('details', { class: 'endpoint' });
+  d.dataset.search = `${method} ${path} ${summary}`.toLowerCase();
+  d.append(el('summary', null, badge(method, METHOD_KIND[method] || 'neutral'), el('span', { class: 'endpoint-path', text: path }), el('span', { class: 'endpoint-note', text: summary })));
+  const parts = [];
+  if (fields.length) parts.push(kvList(fields.map(([n, t, nt]) => [n, `${t}${nt ? `. ${nt}` : ''}`])));
+  else parts.push(el('p', { class: 'endpoint-note', text: 'No fields.' }));
+  if (note) parts.push(el('p', { class: 'endpoint-note', text: note }));
+  parts.push(codeBlock(curlFor(method, path, body), 'curl'), codeBlock(n8nFor(method, path, body), 'n8n HTTP Request node'));
+  d.append(el('div', { class: 'endpoint-body' }, parts));
+  return d;
+}
+
+const VERIFY = `// n8n Code node, mode "Run Once for All Items".
+// In the Webhook node, open Options and turn on "Raw Body".
+// n8n must allow the crypto module (NODE_FUNCTION_ALLOW_BUILTIN=crypto).
+const crypto = require('crypto');
+const SECRET = 'YOUR_SIGNING_SECRET';
+
+const headers = $input.first().json.headers;
+const raw = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');
+const ts = headers['x-advix-timestamp'];
+const given = headers['x-advix-signature'] || '';
+const expected = 'sha256=' + crypto.createHmac('sha256', SECRET).update(ts + '.' + raw).digest('hex');
+
+const same = given.length === expected.length &&
+  crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+const fresh = Math.abs(Date.now() / 1000 - Number(ts)) < 300;
+if (!same || !fresh) throw new Error('Rejected: bad signature or old timestamp');
+
+return [{ json: JSON.parse(raw) }];`;
+
+const PAYLOAD = `{
+  "event": "message.received",
+  "connectionId": "CONNECTION_ID",
+  "connectionName": "my-number",
+  "timestamp": 1760000000000,
+  "data": {
+    "chatId": "254700000000@s.whatsapp.net",
+    "messageId": "MESSAGE_ID",
+    "fromMe": false,
+    "senderPhone": "254700000000",
+    "pushName": "Amy",
+    "isGroup": false,
+    "type": "text",
+    "text": "Hello",
+    "media": null
+  }
+}`;
+
+export async function renderApiRef() {
+  const head = pageHeader({ title: 'API reference', sub: 'Everything a connection can do over HTTP. Each connection has its own API key and every call acts on that one connection.' });
+  let events = FALLBACK_EVENTS;
+  try { const d = await api.get('/sessions'); if (d.eventTypes && d.eventTypes.length) events = d.eventTypes; } catch { /* the built-in list is shown */ }
+
+  const list = el('div', { class: 'stack' });
+  const none = el('div', { hidden: true }, emptyState({ iconName: 'search', title: 'No endpoint matches', text: 'Try a shorter word, such as "group" or "status".' }));
+  const groupNodes = GROUPS.map((g) => {
+    const items = g.items.map(endpoint);
+    const wrap = el('section', { class: 'stack-sm' }, el('h2', { class: 'card-title', text: g.title }), items);
+    return { wrap, items };
+  });
+  groupNodes.forEach((g) => list.append(g.wrap));
+
+  const s = searchBox({ label: 'Search endpoints', placeholder: 'Search endpoints, for example "group"', delay: 120, onInput: (v) => {
+    const q = v.toLowerCase();
+    let shown = 0;
+    groupNodes.forEach((g) => {
+      let any = 0;
+      g.items.forEach((d) => { const hit = !q || d.dataset.search.includes(q); d.hidden = !hit; if (hit) { any += 1; if (q) d.open = true; } else d.open = false; });
+      g.wrap.hidden = any === 0;
+      shown += any;
+    });
+    none.hidden = shown !== 0;
+  } });
+
+  const intro = card({ title: 'Using the API', body: el('div', { class: 'stack' },
+    kvList([['Base URL', BASE_URL], ['Key header', 'X-API-Key'], ['Format', 'JSON, or a multipart form when you upload a file']]),
+    el('div', { class: 'prose' },
+      el('p', { text: 'Create a connection, then copy its API key from the Webhook and keys tab. The key identifies that one connection, so no connection name is needed in the address. Replace YOUR_API_KEY in the examples with it.' }),
+      el('p', { text: 'Phone numbers are digits with the country code. Names in capitals, such as CHAT_ID, stand for a value you fill in.'  })),
+    codeBlock(`curl "${BASE_URL}/session" \\\n  -H "X-API-Key: ${KEY}"`, 'First call')) });
+
+  const replies = card({ title: 'Replies: 200, 202 and 429', body: el('div', { class: 'prose' },
+    el('p', { text: 'Every send goes through the safety engine, which paces messages like a person and keeps each number inside its limits.' }),
+    el('ul', null,
+      el('li', { text: '200: the action was carried out. For a send, the answer includes the message id.' }),
+      el('li', { text: '202: the action is queued. The answer has queueId, a reason and estimatedWaitSeconds. It will go out when the limits allow, and a send.completed or send.failed webhook event reports the outcome. Do not send it again.' }),
+      el('li', { text: '429: refused for now, for example a daily limit or a protected pause. The answer names the rule and has retryAfterSeconds, and the Retry-After header carries the same number of seconds. Wait that long before trying again.' }),
+      el('li', { text: '422: the number is not on WhatsApp, so nothing was sent.' }),
+      el('li', { text: '410 on a file link: the file was deleted. Media files live for 7 minutes.' }))) });
+
+  const hooks = card({ title: 'Webhook events', sub: 'Events are sent to the address set on the connection, signed with its signing secret.', body: el('div', { class: 'stack' },
+    el('div', { class: 'cluster' }, events.concat(['send.completed', 'send.failed', 'webhook.test']).map((e) => el('span', { class: 'chip', text: e }))),
+    el('p', { class: 'fine-print', text: 'Which events a connection receives is chosen on its Webhook and keys tab. send.completed and send.failed report the outcome of queued actions.' }),
+    codeBlock(PAYLOAD, 'Payload shape (the data field changes with the event)'),
+    el('p', { class: 'fine-print', text: 'Headers on every delivery: X-ADVIX-Event, X-ADVIX-Delivery, X-ADVIX-Timestamp (seconds) and X-ADVIX-Signature.' })) });
+
+  const sig = card({ title: 'Verify the signature', body: el('div', { class: 'stack' },
+    el('div', { class: 'prose' },
+      el('p', { text: 'Each delivery is signed so you know it came from this gateway. The signature is "sha256=" followed by the HMAC-SHA256 of the timestamp, a dot, and the exact raw body, using the connection\'s signing secret.' }),
+      el('p', { text: 'Compute it on the raw body, not on parsed JSON, compare in constant time, and reject old timestamps. The example works in an n8n Code node.' })),
+    codeBlock(VERIFY, 'n8n Code node')) });
+
+  const top = el('div', { class: 'stack-lg' }, intro, replies, hooks, sig,
+    el('div', { class: 'stack' }, el('h2', { class: 'card-title', text: 'Endpoints' }), s.node, list, none));
+  return { node: el('div', null, head, top), title: 'API reference' };
+}

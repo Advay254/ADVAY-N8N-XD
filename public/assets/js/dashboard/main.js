@@ -8,12 +8,26 @@ import { renderConnections } from './connections.js';
 import { renderDetail } from './detail.js';
 import { renderSettings } from './settings.js';
 import { renderAccount } from './account.js';
+import { renderChats } from './chats.js';
+import { renderContacts } from './contacts.js';
+import { renderGroups } from './groups.js';
+import { renderGroupDetail } from './groupDetail.js';
+import { renderStatus } from './status.js';
+import { renderApiRef } from './apiRef.js';
+import { renderSafetyGuide } from './safetyGuide.js';
+import { parseHash, buildSwitcher, paintSwitcher, connections, chooseName } from './workspace.js';
 
 const PRODUCT = (document.querySelector('meta[name="advix-product"]') || {}).content || 'ADVIX-MD';
 
 // To add a screen to the navigation, add one entry here and one route below.
 const NAV = [
   { id: 'connections', label: 'Connections', icon: 'link', href: '#/connections' },
+  { id: 'chats', label: 'Chats', icon: 'message-circle', href: '#/chats' },
+  { id: 'contacts', label: 'Contacts', icon: 'contact', href: '#/contacts' },
+  { id: 'groups', label: 'Groups', icon: 'users', href: '#/groups' },
+  { id: 'status', label: 'Status', icon: 'circle-dashed', href: '#/status' },
+  { id: 'apiref', label: 'API reference', icon: 'code', href: '#/api' },
+  { id: 'safety', label: 'Safety guide', icon: 'shield-check', href: '#/safety-guide' },
   { id: 'settings', label: 'Settings', icon: 'settings', href: '#/settings' },
   { id: 'account', label: 'Account', icon: 'user', href: '#/account' },
 ];
@@ -21,6 +35,13 @@ const NAV = [
 const ROUTES = [
   { id: 'connections', title: 'Connections', pattern: /^\/connections\/?$/, render: () => renderConnections() },
   { id: 'connections', title: 'Connection', pattern: /^\/connections\/([^/]+)(?:\/([a-z]+))?\/?$/, render: (m) => renderDetail(decodeURIComponent(m[1]), m[2]) },
+  { id: 'chats', title: 'Chats', workspace: true, pattern: /^\/chats(?:\/([^/]+))?\/?$/, render: (m) => renderChats(m[1] ? decodeURIComponent(m[1]) : '') },
+  { id: 'contacts', title: 'Contacts', workspace: true, pattern: /^\/contacts\/?$/, render: () => renderContacts() },
+  { id: 'groups', title: 'Group', workspace: true, pattern: /^\/groups\/([^/]+)\/?$/, render: (m) => renderGroupDetail(decodeURIComponent(m[1])) },
+  { id: 'groups', title: 'Groups', workspace: true, pattern: /^\/groups\/?$/, render: () => renderGroups() },
+  { id: 'status', title: 'Status', workspace: true, pattern: /^\/status(?:\/([a-z]+))?\/?$/, render: (m) => renderStatus(m[1]) },
+  { id: 'apiref', title: 'API reference', pattern: /^\/api\/?$/, render: () => renderApiRef() },
+  { id: 'safety', title: 'Safety guide', pattern: /^\/safety-guide\/?$/, render: () => renderSafetyGuide() },
   { id: 'settings', title: 'Settings', pattern: /^\/settings\/?$/, render: () => renderSettings() },
   { id: 'account', title: 'Account', pattern: /^\/account\/?$/, render: () => renderAccount() },
 ];
@@ -50,12 +71,13 @@ function buildShell() {
     el('button', { class: 'menu-item', type: 'button', id: 'signOutBtn' }, icon('log-out'), 'Sign out'));
   const menu = el('div', { class: 'menu' }, accountBtn, panel);
 
-  const topbar = el('header', { class: 'topbar' }, menuBtn, title, el('div', { class: 'topbar-actions' }, statusChip, menu));
+  const sw = buildSwitcher(() => route());
+  const topbar = el('header', { class: 'topbar' }, menuBtn, title, sw.wrap, el('div', { class: 'topbar-actions' }, statusChip, menu));
   const bannerZone = el('div', { class: 'banner-zone', id: 'bannerZone' });
   const content = el('main', { class: 'content', id: 'main', tabindex: '-1' });
 
   mount(app, sidebar, scrim, el('div', { class: 'main' }, topbar, bannerZone, content));
-  Object.assign(shell, { sidebar, scrim, menuBtn, title, statusChip, accountBtn, panel, bannerZone, content, navItems });
+  Object.assign(shell, { topbar, switcher: sw.select, sidebar, scrim, menuBtn, title, statusChip, accountBtn, panel, bannerZone, content, navItems });
 
   const drawer = createDrawer({ panel: sidebar, scrim });
   menuBtn.addEventListener('click', () => { drawer.open(); menuBtn.setAttribute('aria-expanded', 'true'); });
@@ -114,7 +136,7 @@ function markNav(id) {
 }
 
 async function route() {
-  const path = (window.location.hash || '#/connections').slice(1) || '/connections';
+  const path = parseHash().path;
   const my = ++token;
   if (current && current.destroy) { try { current.destroy(); } catch { /* ignore */ } }
   current = null;
@@ -123,6 +145,8 @@ async function route() {
   if (!r) { window.location.hash = '#/connections'; return; }
   markNav(r.id);
   setTitle(r.title);
+  shell.topbar.classList.toggle('has-switch', !!r.workspace);
+  if (r.workspace) paintSwitcher(shell.switcher, connections(), chooseName(connections()));
   mount(shell.content, skeletonLines(5));
   try {
     const screen = await r.render(match);
@@ -130,6 +154,7 @@ async function route() {
     current = screen;
     if (screen.title) setTitle(screen.title);
     mount(shell.content, screen.node);
+    if (r.workspace) paintSwitcher(shell.switcher, connections(), chooseName(connections()));
     hydrate(shell.content);
     shell.content.focus({ preventScroll: true });
     window.scrollTo(0, 0);

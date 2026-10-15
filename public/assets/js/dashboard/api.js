@@ -4,7 +4,7 @@
 // sign-in page when the session has ended.
 
 export const BASE = (document.querySelector('meta[name="advix-base"]') || {}).content || '';
-const TIMEOUT_MS = 25000;
+const TIMEOUT_MS = 40000;   // longer than the 25 seconds a send may wait for the safety engine
 
 export class ApiError extends Error {
   constructor(message, status, data) {
@@ -22,13 +22,14 @@ export function goToLogin(expired) {
   window.location.href = `${BASE}/login${expired ? '?reason=expired' : ''}`;
 }
 
-async function request(method, path, body) {
+async function request(method, path, body, form) {
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = ctl ? setTimeout(() => ctl.abort(), TIMEOUT_MS) : null;
   const headers = { 'X-ADVIX-Admin': '1' };
   const opts = { method, credentials: 'same-origin', headers };
   if (ctl) opts.signal = ctl.signal;
-  if (body !== undefined) { headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+  if (form) opts.body = form;   // multipart: the browser sets the content type and boundary
+  else if (body !== undefined) { headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
   let res;
   try {
     res = await fetch(path, opts);
@@ -54,6 +55,7 @@ export const api = {
   post: (path, body) => request('POST', path, body === undefined ? {} : body),
   put: (path, body) => request('PUT', path, body === undefined ? {} : body),
   del: (path) => request('DELETE', path),
+  upload: (path, form) => request('POST', path, undefined, form),
 };
 
 export const conn = (name, suffix) => `/sessions/${encodeURIComponent(name)}${suffix || ''}`;
