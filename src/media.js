@@ -268,6 +268,39 @@ function uploadSingleFile(req, res, next) {
   });
 }
 
+// ── Outbound audio and voice notes ────────────────────────────────────
+// WhatsApp plays a voice note only when it is Ogg Opus with the mimetype
+// "audio/ogg; codecs=opus". Anything else (mp3, m4a, wav, a wrong mimetype such
+// as application/octet-stream) is accepted by WhatsApp's servers, so the send
+// "succeeds" and returns a message id, but the phone cannot play it and the
+// voice note never shows up. So a voice note is checked here and refused with a
+// clear reason when it is not Ogg Opus. Nothing is converted on the server.
+function sniffAudio(buf) {
+  if (!buf || buf.length < 12) return null;
+  const head = buf.subarray(0, 64).toString('latin1');
+  if (head.startsWith('OggS')) return head.includes('OpusHead') ? 'ogg-opus' : 'ogg';
+  if (head.startsWith('ID3') || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)) return 'mp3';
+  if (head.slice(4, 8) === 'ftyp') return 'mp4';
+  if (head.startsWith('RIFF') && head.slice(8, 12) === 'WAVE') return 'wav';
+  if (head.startsWith('fLaC')) return 'flac';
+  if (head.startsWith('#!AMR')) return 'amr';
+  return null;
+}
+const AUDIO_MIME = { 'ogg-opus': 'audio/ogg; codecs=opus', ogg: 'audio/ogg', mp3: 'audio/mpeg', mp4: 'audio/mp4', wav: 'audio/wav', flac: 'audio/flac', amr: 'audio/amr' };
+
+// Returns { buffer, mimetype, ptt, converted } ready for sock.sendMessage.
+function prepareAudio(buffer, declaredMime, wantVoiceNote) {
+  const kind = sniffAudio(buffer);
+  if (!wantVoiceNote) {
+    return { buffer, mimetype: (kind && AUDIO_MIME[kind]) || declaredMime || 'audio/mp4', ptt: false, converted: false };
+  }
+  if (kind === 'ogg-opus') return { buffer, mimetype: AUDIO_MIME['ogg-opus'], ptt: true, converted: false };
+  // The gateway does not convert audio. It only refuses what WhatsApp would accept and never show.
+  throw new ValidationError(
+    `A voice note must be an Ogg Opus file (.ogg). This file looks like ${kind ? kind.toUpperCase() : 'an unknown audio format'}. ` +
+    'Convert it before sending, for example: ffmpeg -i in.mp3 -c:a libopus -b:a 32k -ar 48000 -ac 1 out.ogg. WhatsApp would otherwise accept it and never show it. To send it as an ordinary audio file instead, use ptt=false.');
+}
+
 // ── Cleanup ───────────────────────────────────────────────────────────
 // Everything older than 7 minutes (partial downloads included) is deleted.
 async function cleanupOldMedia(maxAgeMs = MEDIA_KEEP_MS) {
@@ -292,5 +325,5 @@ cleanupOldMedia();
 
 module.exports = {
   downloadMedia, fetchUrlMedia, uploadSingleFile, serveMedia, cleanupOldMedia,
-  signedUrl, verifyLink, checkLink, withMediaSlot, MEDIA_DIR,
+  signedUrl, verifyLink, checkLink, withMediaSlot, MEDIA_DIR, prepareAudio, sniffAudio,
 };
