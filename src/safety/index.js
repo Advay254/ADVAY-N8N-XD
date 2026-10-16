@@ -7,10 +7,12 @@
 //   - Warm-up: daily limits that grow with the age of the connection, up to
 //     hard ceilings fixed in constants.js. Limits can only be lowered by the
 //     connection's "limitScale" setting, never raised.
-//   - Replies are cheap, first contacts are expensive. A reply (the recipient
+//   - Replies are cheap, cold outreach is expensive. A reply (the recipient
 //     messaged in the last 24 hours) only counts towards the overall message
-//     limits. First contact (a number that never messaged this connection)
-//     has its own small daily cap, a registration check, and slower pacing.
+//     limits. Cold outreach (this connection starts a conversation with a number
+//     that is not a saved contact, has no chat on the phone and has not messaged
+//     this connection) has its own small daily cap, a registration check, slower
+//     pacing, and no second message until the number replies.
 //   - Human-like timing: randomized gaps between sends, typing presence in
 //     proportion to the text length, never perfectly regular intervals.
 //   - Duplicate and bulk rules: the same text to the same person within a
@@ -120,6 +122,11 @@ function computeLimits(stage, userScale) {
     queueLength: E.queueLength,
   };
   for (const k of Object.keys(caps)) lim[k] = Math.min(lim[k], caps[k]);
+  // Numbers seen only through a shared group get half of the cold outreach cap,
+  // rounded up and never below 2 (never above the cap itself). Messages to them
+  // also count inside the normal cold outreach cap.
+  lim.groupColdOutreachPerDay = Math.min(lim.firstContactPerDay, Math.max(2, Math.ceil(lim.firstContactPerDay / 2)));
+  lim.coldOutreachPerDay = lim.firstContactPerDay;   // clearer name for the same limit
   return lim;
 }
 
@@ -140,7 +147,8 @@ const ACTIONS = {
 
 const BUCKETS = {
   messages:       { windowMs: C.DAY,  limit: 'messagesPerDay',           rule: 'daily_message_limit',          what: 'messages per day' },
-  firstContact:   { windowMs: C.DAY,  limit: 'firstContactPerDay',       rule: 'first_contact_daily_limit',    what: 'first contact messages per day' },
+  firstContact:   { windowMs: C.DAY,  limit: 'firstContactPerDay',       rule: 'first_contact_daily_limit',    what: 'cold outreach messages per day' },
+  groupCold:      { windowMs: C.DAY,  limit: 'groupColdOutreachPerDay',  rule: 'group_cold_outreach_daily_limit', what: 'cold outreach messages per day to numbers seen only in shared groups' },
   reaction:       { windowMs: C.DAY,  limit: 'reactionsPerDay',          rule: 'reaction_daily_limit',         what: 'reactions per day' },
   statusPost:     { windowMs: C.DAY,  limit: 'statusPostsPerDay',        rule: 'status_post_daily_limit',      what: 'status posts per day' },
   statusView:     { windowMs: C.DAY,  limit: 'statusViewsPerDay',        rule: 'status_view_daily_limit',      what: 'status views per day' },
@@ -154,7 +162,7 @@ const BUCKETS = {
 
 const REASONS = {
   pacing:                   'Messages are spaced out at human-like intervals.',
-  first_contact_pacing:     'First contact messages (to numbers that never messaged you) are spaced further apart than replies.',
+  first_contact_pacing:     'Cold outreach messages (to numbers that are not contacts, have no chat and never messaged you) are spaced further apart than replies.',
   queue_position:           'Waiting behind other queued items for this connection.',
   minute_message_limit:     'The per-minute message limit was reached; this send waits for the next minute.',
   hourly_message_limit:     'The per-hour message limit was reached; this send waits for the next hour.',
@@ -179,7 +187,9 @@ class Engine {
     this.usage = {};
     for (const k of Object.keys(BUCKETS)) this.usage[k] = [];
     this.inbound = new Map();        // jid -> last inbound timestamp (1 = known from an earlier chat)
-    this.fcTargets = new Map();      // jid -> { at, replied }
+    this.fcTargets = new Map();      // cold outreach targets: jid -> { at, replied }, kept 25 hours
+    this.groupSeen = new Map();      // jid -> time seen only through a shared group (memory only, 25 hours)
+    this.coldQueued = new Map();     // jid -> cold outreach messages waiting in the queue
     this.replyTs = [];
     this.outcomes = [];              // { t, ok }
     this.disconnects = [];
@@ -230,12 +240,46 @@ class Engine {
     if (ts === undefined && jids.isLid(j)) { const pn = store.pnForLid(this.connId, j); if (pn) ts = this.inbound.get(pn); }
     return ts;
   }
+  // The other written form of a number (phone number or lid), where known.
+  forms(jid) {
+    const j = jids.bare(jid);
+    const out = [j];
+    if (jids.isPn(j)) { const l = store.lidForPn(this.connId, j); if (l) out.push(l); }
+    else if (jids.isLid(j)) { const p = store.pnForLid(this.connId, j); if (p) out.push(p); }
+    return out;
+  }
+  // A saved contact is a contact record from the phone that carries a saved name.
+  // A push name alone (the name a person chose for themselves, seen on a message)
+  // does not count.
+  isSavedContact(jid) {
+    for (const f of this.forms(jid)) {
+      const c = store.getContact(f, this.connId);
+      if (c && typeof c.name === 'string' && c.name.trim()) return true;
+    }
+    return false;
+  }
+  isGroupSeen(jid, now = Date.now()) {
+    return this.forms(jid).some(f => { const t = this.groupSeen.get(f); return t !== undefined && now - t < C.EVENT_RETENTION_MS; });
+  }
+  // Cold outreach (class "first"): not a saved contact, no chat on the phone, never
+  // messaged this connection and not on the saved known senders list. Anything
+  // unknown or not yet synced counts as cold.
   classify(to, now = Date.now()) {
     const j = jids.bare(to);
     if (!jids.isIndividual(j)) return 'group';
     const ts = this.knownTs(j);
-    if (ts === undefined) return 'first';
+    if (ts === undefined) return this.isSavedContact(j) ? 'known' : 'first';
     return now - ts < C.REPLY_WINDOW_MS ? 'reply' : 'known';
+  }
+  // The earlier cold message to this number that has not been answered yet:
+  // { at } when one was sent in the last 25 hours or is still waiting, else null.
+  awaitingReply(to, now = Date.now()) {
+    for (const f of this.forms(to)) {
+      const t = this.fcTargets.get(f);
+      if (t && !t.replied && now - t.at < C.EVENT_RETENTION_MS) return { at: t.at, queued: false };
+      if ((this.coldQueued.get(f) || 0) > 0) return { at: null, queued: true };
+    }
+    return null;
   }
 
   // ── Health ──────────────────────────────────────────────────────────
@@ -277,7 +321,7 @@ class Engine {
       const replies = countWithin(this.replyTs, C.DAY, now);
       const ratio = replies / fcToday;
       if (ratio < H.replyRatioCaution) {
-        signals.push({ code: 'low_reply_ratio', severity: 'warning', text: `Only ${replies} replies to ${fcToday} first contact messages today.` });
+        signals.push({ code: 'low_reply_ratio', severity: 'warning', text: `Only ${replies} replies to ${fcToday} cold outreach messages today.` });
       }
     }
 
@@ -377,7 +421,7 @@ class Engine {
     this.linkedAtOverride = at;
     this.established = false;
     for (const k of Object.keys(this.usage)) this.usage[k] = [];
-    this.inbound.clear(); this.fcTargets.clear(); this.replyTs = [];
+    this.inbound.clear(); this.fcTargets.clear(); this.groupSeen.clear(); this.replyTs = [];
     this.outcomes = []; this.disconnects = []; this.pause = null;
     this.recentFp.clear(); this.bulk.clear(); this.exists.clear();
     this.dirty = true;
@@ -393,6 +437,7 @@ class Engine {
       if (!jids.isIndividual(j)) continue;
       this.inbound.delete(j);
       this.inbound.set(j, at);
+      this.groupSeen.delete(j);
       const t = this.fcTargets.get(j);
       if (t && !t.replied) { t.replied = true; replied = true; }
     }
@@ -403,9 +448,25 @@ class Engine {
   noteKnown(jid, ts) {
     const j = jids.bare(jid);
     if (!jids.isIndividual(j) || this.inbound.has(j)) return;
+    // A chat that this gateway started by cold outreach appears as a new chat.
+    // That must not make the number known: it stays cold until it replies.
+    if (this.awaitingReply(j)) return;
     this.inbound.set(j, ts || 1);
     while (this.inbound.size > C.BOUNDS.inboundJids) this.inbound.delete(this.inbound.keys().next().value);
     this.dirty = true;
+  }
+
+  // A number seen only through a shared group (a participant, or the sender of a
+  // group message). Memory only, forgotten after 25 hours.
+  noteGroupSeen(forms, ts) {
+    const at = ts || Date.now();
+    for (const f of forms) {
+      const j = jids.bare(f);
+      if (!jids.isIndividual(j) || this.inbound.has(j)) continue;
+      this.groupSeen.delete(j);
+      this.groupSeen.set(j, at);
+    }
+    while (this.groupSeen.size > C.BOUNDS.groupSeen) this.groupSeen.delete(this.groupSeen.keys().next().value);
   }
 
   // ── Existence cache ─────────────────────────────────────────────────
@@ -427,10 +488,13 @@ class Engine {
   pendingCount(bucket) { return this.pending[bucket] || 0; }
   queuedTotal() { return this.lanes.send.jobs.length + this.lanes.lookup.jobs.length; }
 
-  bucketsFor(spec, cls) {
+  bucketsFor(spec, cls, groupCold) {
     const out = [];
     for (const b of ACTIONS[spec.action].buckets) out.push({ bucket: b, n: spec.n || 1 });
-    if (spec.action === 'message' && cls === 'first') out.push({ bucket: 'firstContact', n: 1 });
+    if (spec.action === 'message' && cls === 'first') {
+      out.push({ bucket: 'firstContact', n: 1 });
+      if (groupCold) out.push({ bucket: 'groupCold', n: 1 });
+    }
     return out;
   }
 
@@ -441,9 +505,25 @@ class Engine {
     this.assertActive(now);
     const limits = this.limits(now);
     const cls = spec.action === 'message' ? this.classify(spec.to, now) : null;
+    const groupCold = cls === 'first' && this.isGroupSeen(spec.to, now);
+
+    // No reply, no second cold message: refused until that number replies. A
+    // cold message that is still waiting in the queue counts too.
+    if (cls === 'first') {
+      const w = this.awaitingReply(spec.to, now);
+      if (w) {
+        throw new SafetyRejection({
+          status: 409, rule: 'awaiting_reply', retryAfterMs: 0,
+          message: 'This number has not replied to your earlier message yet. A second message to someone who has not answered is a common reason for restrictions, so it is refused until they reply. Replies to people who messaged you are never affected.',
+          details: w.queued
+            ? { earlierMessage: 'still waiting in the queue' }
+            : { earlierMessageAt: new Date(w.at).toISOString(), recordKeptUntil: new Date(w.at + C.EVENT_RETENTION_MS).toISOString() },
+        });
+      }
+    }
 
     // Daily and hourly budgets (counting items already waiting in the queue).
-    for (const { bucket, n } of this.bucketsFor(spec, cls)) {
+    for (const { bucket, n } of this.bucketsFor(spec, cls, groupCold)) {
       const B = BUCKETS[bucket];
       const limit = limits[B.limit];
       if (n > limit) {
@@ -460,7 +540,7 @@ class Engine {
       if (used + pending + n > limit) {
         const at = fitsAt(arr, B.windowMs, Math.max(0, limit - pending), n, now);
         const wait = Math.max(at - now, pending ? 30_000 : 1000);
-        const extra = bucket === 'firstContact' ? ' Replies to people who messaged you are not affected.' : '';
+        const extra = bucket === 'firstContact' || bucket === 'groupCold' ? ' Replies to people who messaged you are not affected.' : '';
         throw new SafetyRejection({
           status: 429, rule: B.rule, retryAfterMs: wait,
           message: `Limit reached: ${limit} ${B.what} for this connection (${used} used${pending ? `, ${pending} waiting` : ''}).${extra}`,
@@ -506,7 +586,8 @@ class Engine {
     }
 
     if (commit) {
-      for (const { bucket, n } of this.bucketsFor(spec, cls)) this.pending[bucket] = this.pendingCount(bucket) + n;
+      for (const { bucket, n } of this.bucketsFor(spec, cls, groupCold)) this.pending[bucket] = this.pendingCount(bucket) + n;
+      if (cls === 'first') { const k = jids.bare(spec.to); this.coldQueued.set(k, (this.coldQueued.get(k) || 0) + 1); }
       if (spec.action === 'message' && spec.fingerprint) {
         const to = jids.bare(spec.to);
         this.recentFp.set(`${to}|${spec.fingerprint}`, now);
@@ -517,7 +598,7 @@ class Engine {
         }
       }
     }
-    return cls;
+    return { cls, groupCold };
   }
 
   pruneFingerprints(now) {
@@ -529,12 +610,12 @@ class Engine {
     const def = ACTIONS[rawSpec.action];
     // Lookups say nothing about the health of the account.
     const spec = def && def.lane === 'lookup' ? Object.assign({ noHealth: true }, rawSpec) : rawSpec;
-    const cls = this.admit(spec, true);
+    const { cls, groupCold } = this.admit(spec, true);
     const now = Date.now();
     const job = {
       id: crypto.randomUUID(),
       seq: ++seq,
-      spec, cls,
+      spec, cls, groupCold,
       admittedCls: cls,
       lane: def.lane,
       createdAt: now,
@@ -626,7 +707,7 @@ class Engine {
     }
 
     // Daily budgets: used up now means the item cannot go out.
-    for (const { bucket, n } of this.bucketsFor(spec, job.cls)) {
+    for (const { bucket, n } of this.bucketsFor(spec, job.cls, job.groupCold)) {
       const B = BUCKETS[bucket];
       const arr = this.usage[bucket];
       const used = countWithin(arr, B.windowMs, now);
@@ -687,8 +768,13 @@ class Engine {
   }
 
   releasePending(job) {
-    for (const { bucket, n } of this.bucketsFor(job.spec, job.cls)) {
+    for (const { bucket, n } of this.bucketsFor(job.spec, job.cls, job.groupCold)) {
       this.pending[bucket] = Math.max(0, this.pendingCount(bucket) - n);
+    }
+    if (job.cls === 'first' && job.spec.action === 'message') {
+      const k = jids.bare(job.spec.to);
+      const left = (this.coldQueued.get(k) || 0) - 1;
+      if (left > 0) this.coldQueued.set(k, left); else this.coldQueued.delete(k);
     }
   }
 
@@ -701,7 +787,7 @@ class Engine {
 
   finish(job, state, result, err) {
     if (job.state === 'sent' || job.state === 'failed') return;
-    this.releasePending({ spec: job.spec, cls: job.admittedCls });
+    this.releasePending({ spec: job.spec, cls: job.admittedCls, groupCold: job.groupCold });
     job.state = state;
     job.result = result;
     job.error = err;
@@ -739,7 +825,7 @@ class Engine {
       sock = provider.getSock(this.connId);
       if (!sock) throw Object.assign(new Error('WhatsApp not connected.'), { statusCode: 503, expose: true });
 
-      // First contact: confirm the number is on WhatsApp before sending.
+      // Cold outreach: confirm the number is on WhatsApp before sending.
       if (spec.action === 'message' && job.cls === 'first' && jids.isPn(jids.bare(spec.to))) {
         let exists = this.cachedExists(spec.to);
         if (exists === undefined) {
@@ -760,9 +846,10 @@ class Engine {
 
       // Counted when the send starts.
       const now = Date.now();
-      for (const { bucket, n } of this.bucketsFor(spec, job.cls)) for (let i = 0; i < n; i++) this.usage[bucket].push(now);
+      for (const { bucket, n } of this.bucketsFor(spec, job.cls, job.groupCold)) for (let i = 0; i < n; i++) this.usage[bucket].push(now);
       if (spec.action === 'message' && job.cls === 'first') {
-        this.fcTargets.set(jids.bare(spec.to), { at: now, replied: false });
+        job.coldRecord = { at: now, replied: false };
+        this.fcTargets.set(jids.bare(spec.to), job.coldRecord);
         while (this.fcTargets.size > C.BOUNDS.firstContactTargets) this.fcTargets.delete(this.fcTargets.keys().next().value);
       }
       this.dirty = true;
@@ -774,6 +861,8 @@ class Engine {
       if (!spec.noHealth) this.recordOutcome(true);
       if (spec.action === 'message') store.addActivity(this.connId, 'message_sent', { to: spec.to, queueId: job.id, class: job.cls });
     } catch (err) {
+      // A cold message that did not go out leaves no "awaiting a reply" record.
+      if (job.coldRecord) { const k = jids.bare(spec.to); if (this.fcTargets.get(k) === job.coldRecord) this.fcTargets.delete(k); }
       if (!(err && err.safety) && !spec.noHealth && countsAsFailure(err)) this.recordOutcome(false);
       this.finish(job, 'failed', undefined, err);
     }
@@ -789,6 +878,31 @@ class Engine {
     try { await send('paused', to); } catch { /* the socket may have dropped */ }
   }
 
+  // ── Retention ───────────────────────────────────────────────────────
+  // Everything that records when something happened is dropped at 25 hours or
+  // sooner. The known senders list is the one declared exception: the numbers
+  // stay (up to 5000), but a message time older than 25 hours becomes "known".
+  prune(now = Date.now()) {
+    const R = C.EVENT_RETENTION_MS;
+    let removed = 0;
+    for (const k of Object.keys(this.usage)) { const n = this.usage[k].length; pruneOlder(this.usage[k], BUCKETS[k].windowMs, now); removed += n - this.usage[k].length; }
+    let n = this.replyTs.length; pruneOlder(this.replyTs, R, now); removed += n - this.replyTs.length;
+    n = this.outcomes.length; this.outcomes = this.outcomes.filter(o => now - o.t < R); removed += n - this.outcomes.length;
+    n = this.disconnects.length; this.disconnects = this.disconnects.filter(t => now - t < R); removed += n - this.disconnects.length;
+    for (const [j, t] of this.fcTargets) if (now - t.at >= R) { this.fcTargets.delete(j); removed++; }
+    for (const [j, t] of this.groupSeen) if (now - t >= R) { this.groupSeen.delete(j); removed++; }
+    for (const [j, t] of this.inbound) if (t > 1 && now - t >= R) this.inbound.set(j, 1);
+    const before = this.recentFp.size; this.pruneFingerprints(now); removed += before - this.recentFp.size;
+    for (const [fp, group] of this.bulk) {
+      for (const [j, t] of group) if (now - t >= C.BULK_WINDOW_MS) { group.delete(j); removed++; }
+      if (!group.size) this.bulk.delete(fp);
+    }
+    for (const [j, e] of this.exists) if (now - e.at > (e.exists ? C.EXISTS_CACHE_MS : C.EXISTS_NEGATIVE_CACHE_MS)) { this.exists.delete(j); removed++; }
+    for (const [id, f] of this.finished) if (now - f.finishedAt >= R) { this.finished.delete(id); removed++; }
+    if (removed) this.dirty = true;
+    return removed;
+  }
+
   // ── Persistence ─────────────────────────────────────────────────────
   serialize(now = Date.now()) {
     const U = {};
@@ -802,12 +916,12 @@ class Engine {
       established: this.established,
       usage: U,
       // Who has messaged this connection is kept so they are not mistaken for
-      // first contact, but a message time older than 25 hours is dropped: only
+      // cold outreach, but a message time older than 25 hours is dropped: only
       // "known" (1) remains.
       inbound: Array.from(this.inbound.entries()).map(([j, t]) => [j, t > 1 && now - t >= C.EVENT_RETENTION_MS ? 1 : t]),
-      fc: Array.from(this.fcTargets.entries()).filter(([, t]) => now - t.at < C.DAY).map(([j, t]) => [j, t.at, t.replied ? 1 : 0]),
-      replyTs: this.replyTs.filter(t => now - t < C.DAY),
-      outcomes: this.outcomes.slice(-C.HEALTH.outcomeWindow),
+      fc: Array.from(this.fcTargets.entries()).filter(([, t]) => now - t.at < C.EVENT_RETENTION_MS).map(([j, t]) => [j, t.at, t.replied ? 1 : 0]),
+      replyTs: this.replyTs.filter(t => now - t < C.EVENT_RETENTION_MS),
+      outcomes: this.outcomes.filter(o => now - o.t < C.EVENT_RETENTION_MS).slice(-C.HEALTH.outcomeWindow),
       disconnects: this.disconnects.filter(t => now - t < C.HEALTH.disconnectWindowMs),
       pause: this.pause && this.pause.until > now ? this.pause : null,
     };
@@ -821,11 +935,12 @@ class Engine {
       const arr = Array.isArray(s.usage && s.usage[k]) ? s.usage[k].filter(t => Number.isFinite(t) && now - t < BUCKETS[k].windowMs) : [];
       this.usage[k] = arr.sort((a, b) => a - b);
     }
-    for (const [j, t] of (s.inbound || [])) if (typeof j === 'string' && Number.isFinite(t)) this.inbound.set(j, t);
-    for (const [j, at, r] of (s.fc || [])) this.fcTargets.set(j, { at, replied: !!r });
-    this.replyTs = (s.replyTs || []).filter(Number.isFinite);
-    this.outcomes = (s.outcomes || []).filter(o => o && Number.isFinite(o.t));
-    this.disconnects = (s.disconnects || []).filter(Number.isFinite);
+    // A message time older than 25 hours is never kept: only "known" (1) remains.
+    for (const [j, t] of (s.inbound || [])) if (typeof j === 'string' && Number.isFinite(t)) this.inbound.set(j, t > 1 && now - t >= C.EVENT_RETENTION_MS ? 1 : t);
+    for (const [j, at, r] of (s.fc || [])) if (Number.isFinite(at) && now - at < C.EVENT_RETENTION_MS) this.fcTargets.set(j, { at, replied: !!r });
+    this.replyTs = (s.replyTs || []).filter(t => Number.isFinite(t) && now - t < C.EVENT_RETENTION_MS);
+    this.outcomes = (s.outcomes || []).filter(o => o && Number.isFinite(o.t) && now - o.t < C.EVENT_RETENTION_MS);
+    this.disconnects = (s.disconnects || []).filter(t => Number.isFinite(t) && now - t < C.EVENT_RETENTION_MS);
     if (s.pause && s.pause.until > now) this.pause = s.pause;
   }
 
@@ -920,8 +1035,7 @@ function ensureTimer() {
     for (const e of engines.values()) {
       try {
         e.checkResume(now);
-        for (const k of Object.keys(e.usage)) pruneOlder(e.usage[k], BUCKETS[k].windowMs, now);
-        pruneOlder(e.replyTs, C.DAY, now);
+        e.prune(now);
         if (e.dirty && now - e.lastPersistAt >= C.PERSIST_EVERY_MS) e.persist().catch(() => {});
       } catch (err) { log.debug('Safety maintenance error', { message: err && err.message }); }
     }
@@ -990,6 +1104,19 @@ function guard(connId) { get(connId).assertActive(); }
 
 function noteInbound(connId, forms, ts) { get(connId).noteInbound(forms, ts); }
 function noteKnown(connId, jid, ts) { get(connId).noteKnown(jid, ts); }
+function noteGroupSeen(connId, forms, ts) { get(connId).noteGroupSeen(forms, ts); }
+// How the engine sees a number right now (for the classify route).
+function explain(connId, jid) {
+  const e = get(connId); const now = Date.now(); const j = jids.bare(jid);
+  const cls = e.classify(j, now);
+  const ts = e.knownTs(j);
+  const w = e.awaitingReply(j, now);
+  const reason = cls === 'group' ? 'This is a group.'
+    : cls === 'reply' ? 'This number messaged this connection in the last 24 hours.'
+    : cls === 'known' ? (ts !== undefined ? 'This number messaged this connection earlier or has a chat on the phone.' : 'This number is a saved contact on the phone.')
+    : 'Not a saved contact, no chat on the phone and it has not messaged this connection (or this has not synced yet).';
+  return { jid: j, outreach: cls === 'first' ? 'cold_outreach' : cls, reason, savedContact: e.isSavedContact(j), seenOnlyInGroups: cls === 'first' && e.isGroupSeen(j, now), awaitingReply: !!w };
+}
 function noteDisconnect(connId, code) { get(connId).noteDisconnect(code); }
 function noteConnected(connId) { store.addActivity(connId, 'connected', {}); }
 function onFreshLink(connId, at) { get(connId).onFreshLink(at); }
@@ -1001,6 +1128,12 @@ function knownJids(connId, max) {
   return Array.from(e.inbound.keys()).reverse().slice(0, max || C.BOUNDS.statusAudience);
 }
 function cachedExists(connId, jid) { return get(connId).cachedExists(jid); }
+// Hourly sweep (src/retention.js): returns how many entries were removed.
+function pruneAll(now = Date.now()) {
+  let n = 0;
+  for (const e of engines.values()) { try { n += e.prune(now); } catch (err) { log.debug('Safety prune error', { message: err && err.message }); } }
+  return n;
+}
 function cacheExists(connId, jid, exists) { get(connId).cacheExists(jid, exists); }
 
 // What the auto status feature needs to know: is this connection paused or
@@ -1035,7 +1168,7 @@ function describe(connId) {
     if (next) {
       nextRise = {
         at: new Date(a.linkedAt + (next.fromDay - 1) * C.DAY).toISOString(),
-        limits: { messagesPerDay: next.messagesPerDay, firstContactPerDay: next.firstContactPerDay },
+        limits: { messagesPerDay: next.messagesPerDay, firstContactPerDay: next.firstContactPerDay, coldOutreachPerDay: next.firstContactPerDay },
       };
     }
   }
@@ -1055,6 +1188,8 @@ function describe(connId) {
       messagesPerHour:         { used: hour, limit: lim.messagesPerHour, remaining: Math.max(0, lim.messagesPerHour - hour) },
       messagesPerMinute:       { used: minute, limit: lim.messagesPerMinute, remaining: Math.max(0, lim.messagesPerMinute - minute) },
       firstContactPerDay:      row('firstContact', lim.firstContactPerDay),
+      coldOutreachPerDay:      row('firstContact', lim.firstContactPerDay),
+      groupColdOutreachPerDay: row('groupCold', lim.groupColdOutreachPerDay),
       numberChecksPerHour:     row('numberCheck', lim.numberChecksPerHour),
       lookupsPerDay:           row('lookup', lim.lookupsPerDay),
       reactionsPerDay:         row('reaction', lim.reactionsPerDay),
@@ -1080,17 +1215,24 @@ function describe(connId) {
 // What GET /safety/limits returns: the real constants.
 function describeConstants() {
   return {
-    warmupSchedule: C.WARMUP_SCHEDULE.map(s => ({ ...s })),
-    ceilings: { ...C.CEILINGS, messagesPerHour: Math.round(C.CEILINGS.messagesPerDay * C.CEILINGS.messagesPerHourFraction) },
+    warmupSchedule: C.WARMUP_SCHEDULE.map(s => ({ ...s, coldOutreachPerDay: s.firstContactPerDay })),
+    ceilings: { ...C.CEILINGS, coldOutreachPerDay: C.CEILINGS.firstContactPerDay, messagesPerHour: Math.round(C.CEILINGS.messagesPerDay * C.CEILINGS.messagesPerHourFraction) },
     earlierAgesScale: `Every limit other than messagesPerDay and firstContactPerDay is scaled by (messagesPerDay / ${C.CEILINGS.messagesPerDay}) before day 22, and never goes below ${C.FLOOR_FRACTION * 100} percent of its ceiling.`,
     pacingMilliseconds: {
-      reply: C.GAPS.reply, knownContact: C.GAPS.known, firstContact: C.GAPS.firstContact,
+      reply: C.GAPS.reply, knownContact: C.GAPS.known, firstContact: C.GAPS.firstContact, coldOutreach: C.GAPS.firstContact,
       light: C.GAPS.light, group: C.GAPS.group, statusPost: C.GAPS.statusPost, lookup: C.GAPS.lookup,
     },
     typing: { ...C.TYPING },
     replyWindowHours: C.REPLY_WINDOW_MS / C.HOUR,
     duplicateWindowSeconds: C.DUPLICATE_WINDOW_MS / 1000,
     bulkRule: { distinctNewRecipients: C.BULK_MAX_RECIPIENTS, windowMinutes: C.BULK_WINDOW_MS / 60000 },
+    coldOutreach: {
+      definition: 'A message that starts a conversation with a number that is not a saved contact, has no chat on the phone and has not messaged this connection. Answering a person who wrote first is never cold outreach.',
+      noSecondMessageUntilReply: true, rule: 'awaiting_reply', recordKeptHours: C.EVENT_RETENTION_MS / C.HOUR,
+      groupOnlyCap: 'Half of the daily cold outreach cap, rounded up, never below 2, counted inside the normal cap.',
+    },
+    webhookRetryWindowMinutesMax: C.WEBHOOK.retryCeilingMs / 60000,
+    idempotencyKeyMinutes: C.RETENTION.idempotencyMs / 60000,
     autoStatus: {
       likeChanceMax: C.AUTO_STATUS.likeChanceMax,
       shortestViewDelayMinutes: C.AUTO_STATUS.minDelayMs / 60_000,
@@ -1103,6 +1245,7 @@ function describeConstants() {
     requestWaitSeconds: C.HTTP_MAX_WAIT_MS / 1000,
     queueItemTtlMinutes: C.QUEUE_ITEM_TTL_MS / 60000,
     numberExistsCacheDays: C.EXISTS_CACHE_MS / C.DAY,
+    numberExistsCacheHours: C.EXISTS_CACHE_MS / C.HOUR,
     health: { ...C.HEALTH },
     reconnect: { ...C.RECONNECT },
     note: 'These are hard ceilings in code. They cannot be raised by an environment variable or from the dashboard. A connection can only lower them with its limitScale setting (0.1 to 1).',
@@ -1111,8 +1254,8 @@ function describeConstants() {
 
 module.exports = {
   SafetyRejection, configure, attach, drop, submit, precheck, waitFor, queuedInfo, getJob,
-  guard, noteInbound, noteKnown, noteDisconnect, noteConnected, onFreshLink, isConnectBlocked,
-  knownJids, cachedExists, cacheExists, describe, describeConstants, flushAll, autoState,
+  guard, noteInbound, noteKnown, noteGroupSeen, explain, noteDisconnect, noteConnected, onFreshLink, isConnectBlocked,
+  knownJids, cachedExists, cacheExists, pruneAll, describe, describeConstants, flushAll, autoState,
   // exposed for tests
   _internals: { Engine, get, computeLimits, stageFor, ACTIONS, BUCKETS, fitsAt, countWithin, engines },
 };

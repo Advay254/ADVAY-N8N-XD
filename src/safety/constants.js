@@ -25,6 +25,14 @@ const EVENT_RETENTION_MS = 25 * HOUR;
 // link stops working at the same moment.
 const MEDIA_KEEP_MS = 7 * 60_000;
 
+// The hourly sweep (src/retention.js) enforces every declared maximum age.
+// Idempotency keys (duplicate send protection) are remembered for exactly this
+// long, in memory only.
+const RETENTION = Object.freeze({
+  sweepEveryMs:   HOUR,
+  idempotencyMs:  3 * 60_000,
+});
+
 // ── Warm-up by connection age ─────────────────────────────────────────
 // Age is measured from the moment the connection was first linked. Day 1 is
 // the first 24 hours. After day 21 the ceiling applies for good.
@@ -77,15 +85,15 @@ const REPLY_WINDOW_MS = DAY;          // "messaged recently"
 
 // ── Duplicate and bulk rules ──────────────────────────────────────────
 const DUPLICATE_WINDOW_MS     = 60_000;   // exact same message to the same recipient
-const BULK_WINDOW_MS          = HOUR;     // same body to many first contact recipients
+const BULK_WINDOW_MS          = HOUR;     // same body to many cold outreach recipients
 const BULK_MAX_RECIPIENTS     = 5;        // more than this within the window is stopped
 
 // ── Waiting and queueing ──────────────────────────────────────────────
 const HTTP_MAX_WAIT_MS   = 25_000;        // how long a send request waits before answering 202
 const QUEUE_ITEM_TTL_MS  = 30 * 60_000;   // a queued item older than this is failed
 const NOT_CONNECTED_RETRY_MS = 5_000;
-const EXISTS_CACHE_MS    = 5 * DAY;       // registered numbers are cached for days
-const EXISTS_NEGATIVE_CACHE_MS = 6 * HOUR; // numbers that were not registered are re-checked sooner
+const EXISTS_CACHE_MS    = EVENT_RETENTION_MS;   // registered numbers are cached for 25 hours at most
+const EXISTS_NEGATIVE_CACHE_MS = 6 * HOUR;       // numbers that were not registered are re-checked sooner
 const EXISTS_CACHE_MAX   = 5_000;
 const GROUPS_CACHE_MS    = 5 * 60_000;
 
@@ -101,13 +109,25 @@ const HEALTH = Object.freeze({
   disconnectWindowMs:   10 * 60_000,
   disconnectsCaution:   3,
   disconnectsPause:     6,
-  replyRatioMinFirstContacts: 20,   // only judged once this many first contacts were made today
-  replyRatioCaution:    0.03,       // replies per first contact
+  replyRatioMinFirstContacts: 20,   // only judged once this many cold outreach messages were made today
+  replyRatioCaution:    0.03,       // replies per cold outreach message
   slowFactorCaution:    2,          // delays are multiplied by this under caution
   slowFactorMax:        4,
   pauseHoursFailures:   3,
   pauseHoursDisconnects: 3,
   pauseHoursForbidden:  24,
+});
+
+// ── Webhook delivery (v1.5.0) ─────────────────────────────────────────
+// A failed delivery is kept for at most the retry window, then deleted and
+// never delivered later. The window is a per-connection setting
+// (webhookRetryMinutes) that can never exceed this ceiling.
+const WEBHOOK = Object.freeze({
+  retryCeilingMs:   5 * 60_000,
+  retryDelaysMs:    Object.freeze([5_000, 20_000, 60_000, 120_000]),   // then every 2 minutes
+  replayGapMs:      Object.freeze([1_000, 3_000]),                      // between delayed events once the receiver is back
+  firstTryGraceMs:  10_000,       // with retries off, how long an event may wait for a free slot
+  logMax:           50,
 });
 
 // ── Reconnecting ──────────────────────────────────────────────────────
@@ -125,6 +145,7 @@ const BOUNDS = Object.freeze({
   statuses:         200,
   activity:         300,
   statusAudience:   1_000,   // contacts a status post is addressed to
+  groupSeen:        5_000,   // numbers remembered as seen only through a group (memory, 25 hours)
 });
 
 const PERSIST_EVERY_MS = 60_000;
@@ -172,5 +193,5 @@ module.exports = Object.freeze({
   DUPLICATE_WINDOW_MS, BULK_WINDOW_MS, BULK_MAX_RECIPIENTS,
   HTTP_MAX_WAIT_MS, QUEUE_ITEM_TTL_MS, NOT_CONNECTED_RETRY_MS,
   EXISTS_CACHE_MS, EXISTS_NEGATIVE_CACHE_MS, EXISTS_CACHE_MAX, GROUPS_CACHE_MS,
-  HEALTH, RECONNECT, BOUNDS, PERSIST_EVERY_MS, AUTO_STATUS, EVENT_RETENTION_MS, MEDIA_KEEP_MS,
+  HEALTH, RECONNECT, WEBHOOK, RETENTION, BOUNDS, PERSIST_EVERY_MS, AUTO_STATUS, EVENT_RETENTION_MS, MEDIA_KEEP_MS,
 });
