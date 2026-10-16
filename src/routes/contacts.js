@@ -59,7 +59,7 @@ router.get('/:jid/exists', checkConnection, route('GET /contacts/:jid/exists', a
     action: 'numberCheck',
     run: async (sock) => {
       const [result] = (await sock.onWhatsApp(jid)) || [];
-      safety.cacheExists(req.connId, jid, !!result?.exists);   // also used before first contact sends
+      safety.cacheExists(req.connId, jid, !!result?.exists);   // also used before cold outreach sends
       return result || null;
     },
   }, (result) => ({ jid, registered: !!result?.exists, whatsappJid: result?.jid || null }));

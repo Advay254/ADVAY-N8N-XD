@@ -7,6 +7,9 @@
 //                   and the notices the dashboard shows (database state, weak
 //                   admin password, encryption key problem)
 //   PUT /settings   change maxConnections, maxMediaMb, webhookRetries
+//   GET /settings/retention   read-only list of everything stored and its maximum age
+//   GET /settings/safety-limits   the built-in safety limits (same content as
+//                   GET /safety/limits, but needs no connection), for the Safety guide
 const router  = require('express').Router();
 const db      = require('../db/pool');
 const { requireAdmin, requireDb } = require('../middleware');
@@ -15,6 +18,7 @@ const { isPasswordWeak } = require('../adminAuth');
 const globalSettings = require('../globalSettings');
 const connectionsDb  = require('../db/connections');
 const V = require('../validate');
+const safety = require('../safety');
 
 globalSettings.start();
 
@@ -43,6 +47,16 @@ router.put('/', requireAdmin, requireDb, route('PUT /settings', async (req, res)
   await globalSettings.save(next);
   connectionsDb.invalidateRegistry();
   res.json(body());
+}));
+
+// What is stored and for how long: read-only, admin login only.
+router.get('/retention', requireAdmin, route('GET /settings/retention', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ success: true, ...require('../retention').inventory() });
+}));
+
+router.get('/safety-limits', requireAdmin, route('GET /settings/safety-limits', async (req, res) => {
+  res.json({ success: true, ...safety.describeConstants() });
 }));
 
 module.exports = router;

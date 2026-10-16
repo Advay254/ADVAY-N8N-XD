@@ -6,6 +6,7 @@
 //   GET /safety                 today's usage against the limits, warm-up stage,
 //                               health rating with a plain sentence, pause end
 //   GET /safety/limits          the real constants: ceilings and warm-up schedule
+//   GET /safety/classify/:jid   how the engine sees a number: cold outreach, reply or known
 //   GET /safety/queue/:queueId  state of a queued or recently finished action
 //   GET /activity               recent events for this connection, newest first
 const router   = require('express').Router({ mergeParams: true });
@@ -26,6 +27,12 @@ router.get('/', route('GET /safety', async (req, res) => {
 
 router.get('/limits', route('GET /safety/limits', async (req, res) => {
   res.json({ success: true, ...safety.describeConstants() });
+}));
+
+// How the engine sees one number right now: cold outreach, reply or known.
+router.get('/classify/:jid', route('GET /safety/classify/:jid', async (req, res) => {
+  const jid = V.jid(req.params.jid, 'jid');
+  res.json({ success: true, ...safety.explain(req.connId, jid) });
 }));
 
 router.get('/queue/:queueId', route('GET /safety/queue/:queueId', async (req, res) => {

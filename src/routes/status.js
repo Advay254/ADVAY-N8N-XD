@@ -9,7 +9,8 @@ const router  = require('express').Router({ mergeParams: true });
 const log     = require('../log');
 const { getSock }          = require('../connection');
 const { checkConnection }  = require('../middleware');
-const { uploadSingleFile, fetchUrlMedia } = require('../media');
+const { uploadSingleFile, fetchUrlMedia, downloadMedia } = require('../media');
+const { unwrapMessage }    = require('../handler');
 const { maxMediaBytes }    = require('../db/connections');
 const { route }            = require('../http');
 const store                = require('../store');
@@ -41,13 +42,15 @@ function audienceOrFail(connId) {
 // only your own device and is never delivered to the status owner. The call
 // still succeeds, so the response carries a warning instead of leaving this
 // invisible. The value is cached per connection.
-const readReceiptsCache = new Map();
+const readReceiptsCache = new Map();   // connection id -> { value, at }
+const READ_RECEIPTS_KEEP_MS = require('../safety/constants').EVENT_RETENTION_MS;
 async function checkReadReceipts(connId, force = false) {
   try {
-    if (readReceiptsCache.has(connId) && !force) return readReceiptsCache.get(connId);
+    const hit = readReceiptsCache.get(connId);
+    if (hit && !force && Date.now() - hit.at < READ_RECEIPTS_KEEP_MS) return hit.value;
     const settings = await getSock(connId).fetchPrivacySettings(force);
     const value = settings?.readreceipts || 'unknown';
-    readReceiptsCache.set(connId, value);
+    readReceiptsCache.set(connId, { value, at: Date.now() });
     return value;
   } catch (e) {
     log.warn('Could not fetch privacy settings', { message: e.message });
@@ -92,6 +95,19 @@ router.get('/received', checkConnection, route('GET /status/received', async (re
   const limit = V.int(req.query.limit, 'limit', { min: 1, max: 200, def: 50 });
   const items = store.listStatuses(req.connId, limit);
   res.json({ success: true, returned: items.length, statuses: items });
+}));
+
+// One received status file, downloaded on request. Answers with a signed link
+// that works for a short time; the file is deleted after 7 minutes.
+router.post('/received/:messageId/media', checkConnection, route('POST /status/received/:messageId/media', async (req, res) => {
+  const id = V.messageId(req.params.messageId);
+  const raw = store.getMessage(STATUS_JID, id, req.connId);
+  if (!raw || !raw.message) return res.status(404).json({ success: false, error: 'That status is no longer in the local cache.' });
+  const out = await downloadMedia({ ...raw, message: unwrapMessage(raw.message) }, maxMediaBytes(req.connection));
+  if (!out) return res.status(404).json({ success: false, error: 'That status has no file.' });
+  if (out.skipped) return res.status(413).json({ success: false, error: out.reason || 'The file was skipped.' });
+  if (out.error) return res.status(502).json({ success: false, error: 'WhatsApp did not return the file. It may have expired there.' });
+  res.json({ success: true, media: { kind: out.type, mimetype: out.mimetype, filename: out.filename, fileSize: out.fileSize, url: out.url, expiresInSeconds: out.expiresInSeconds } });
 }));
 
 // ── Posting ───────────────────────────────────────────────────────────
@@ -209,5 +225,12 @@ router.post('/reply', checkConnection, route('POST /status/reply', async (req, r
     },
   });
 }));
+
+// Hourly sweep (src/retention.js).
+router.sweep = (now = Date.now()) => {
+  let n = 0;
+  for (const [id, e] of readReceiptsCache) if (now - e.at >= READ_RECEIPTS_KEEP_MS) { readReceiptsCache.delete(id); n++; }
+  return n;
+};
 
 module.exports = router;

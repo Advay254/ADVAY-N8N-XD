@@ -9,6 +9,7 @@ const safety               = require('../safety');
 const { dispatch }         = require('../safety/dispatch');
 const { GROUPS_CACHE_MS }  = require('../safety/constants');
 const V                    = require('../validate');
+const jids                 = require('../jids');
 
 // Group creation and participant changes are limited per day by the safety
 // engine; looking groups up counts as a lookup. Other group changes (name,
@@ -30,10 +31,16 @@ router.get('/', checkConnection, route('GET /groups', async (req, res) => {
     action: 'lookup',
     run: async (sock) => {
       const all = await sock.groupFetchAllParticipating();
+      // The connection's own role in each group (admin, superadmin or member).
+      const me = new Set([sock.user && sock.user.id, sock.user && sock.user.lid].filter(Boolean).map(jids.bare));
+      const roleOf = (g) => {
+        const p = (g.participants || []).find(x => [x.id, x.lid, x.phoneNumber].filter(Boolean).some(j => me.has(jids.bare(j))));
+        return p ? (p.admin || 'member') : 'member';
+      };
       const groups = Object.values(all || {}).map(g => ({
         id: g.id, subject: g.subject || '', owner: g.owner || null,
         creation: g.creation || null, size: Array.isArray(g.participants) ? g.participants.length : (g.size || null),
-        announce: !!g.announce, restrict: !!g.restrict,
+        announce: !!g.announce, restrict: !!g.restrict, role: roleOf(g),
       }));
       groupsCache.set(req.connId, { at: Date.now(), groups });
       return groups;
@@ -123,5 +130,12 @@ router.delete('/:groupId/leave', checkConnection, route('DELETE /groups/:groupId
   await getSock(req.connId).groupLeave(jid);
   res.json({ success: true, message: `Left group ${jid}.` });
 }));
+
+// Hourly sweep (src/retention.js): cached group lists live a few minutes.
+router.sweep = (now = Date.now()) => {
+  let n = 0;
+  for (const [id, e] of groupsCache) if (now - e.at >= GROUPS_CACHE_MS) { groupsCache.delete(id); n++; }
+  return n;
+};
 
 module.exports = router;

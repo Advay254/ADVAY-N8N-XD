@@ -8,6 +8,7 @@
 //   PUT    /sessions/:name                 change webhook URL / settings
 //   POST   /sessions/:name/rotate-key      new API key (shown once)
 //   POST   /sessions/:name/rotate-secret   new webhook signing secret (shown once)
+//   GET    /sessions/:name/deliveries      recent webhook delivery attempts (no bodies)
 //   POST   /sessions/:name/webhook-test    send one signed test event now
 //   DELETE /sessions/:name                 remove the connection
 //
@@ -22,6 +23,7 @@ const { getAllLiveStatuses, removeConnection } = require('../connection');
 const { checkUrl } = require('../safeFetch');
 const { route }    = require('../http');
 const V = require('../validate');
+const C = require('../safety/constants');
 
 const guard = [requireAdmin, requireDb];
 
@@ -64,6 +66,9 @@ function settingsFrom(value) {
   if (value.limitScale !== undefined) {
     out.limitScale = V.float(value.limitScale, 'settings.limitScale', { min: 0.1, max: 1 });
   }
+  if (value.webhookRetryMinutes !== undefined) {
+    out.webhookRetryMinutes = V.int(value.webhookRetryMinutes, 'settings.webhookRetryMinutes', { min: 0, max: C.WEBHOOK.retryCeilingMs / 60_000 });
+  }
   return out;
 }
 
@@ -75,7 +80,7 @@ router.get('/', guard, route('GET /sessions', async (req, res) => {
     maxConnections: setting.MAX_CONNECTIONS,
     eventTypes: connectionsDb.EVENT_TYPES,
     noisyEvents: connectionsDb.NOISY_EVENTS,
-    limits: { maxMediaMbCeiling: setting.HARD_MAX_MEDIA_MB, maxMediaMbDefault: setting.DEFAULT_MAX_MEDIA_MB, limitScaleMin: 0.1, limitScaleMax: 1 },
+    limits: { maxMediaMbCeiling: setting.HARD_MAX_MEDIA_MB, maxMediaMbDefault: setting.DEFAULT_MAX_MEDIA_MB, limitScaleMin: 0.1, limitScaleMax: 1, webhookRetryMinutesMax: C.WEBHOOK.retryCeilingMs / 60_000, webhookRetryMinutesDefault: 5 },
     database: db.publicState(),
     connections: rows.map(r => view(r, live)),
   });
