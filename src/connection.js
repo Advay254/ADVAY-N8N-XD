@@ -35,7 +35,7 @@ const db            = require('./db/pool');
 const connectionsDb = require('./db/connections');
 const leases        = require('./db/leases');
 const { useEncryptedPostgresAuthState, wipeForPairing } = require('./db/authState');
-const { handleEvents } = require('./handler');
+const { handleEvents, forgetSeen } = require('./handler');
 const store         = require('./store');
 const webhook       = require('./webhook');
 const rateLimiter   = require('./rateLimiter');
@@ -295,7 +295,7 @@ async function connectSocket(id) {
       fireInitQueries:                true,
       retryRequestDelayMs:            250,
       maxMsgRetryCount:               5,
-      userDevicesCache:               new Map(),
+      userDevicesCache:               (s.devicesCache = new Map()),
       transactionOpts:                { maxCommitRetries: 3, delayBetweenTriesMs: 500 },
       auth: {
         creds: authStore.state.creds,
@@ -525,6 +525,7 @@ function dropLocal(id) {
   store.purgeConnection(id);
   webhook.drop(id);
   rateLimiter.dropGate(id);
+  forgetSeen(id);
   safety.drop(id);
   autostatus.detach(id);
   states.delete(id);
@@ -677,8 +678,16 @@ async function stopAll() {
   for (const s of list) { s.held = false; }
 }
 
+// Hourly sweep (src/retention.js): the device list cache that WhatsApp's
+// library keeps per socket is emptied; it is rebuilt on demand.
+function sweepDeviceCaches() {
+  let n = 0;
+  for (const s of states.values()) if (s.devicesCache && s.devicesCache.size) { n += s.devicesCache.size; s.devicesCache.clear(); }
+  return n;
+}
+
 module.exports = {
-  OWNER_ID, PairingError,
+  OWNER_ID, PairingError, sweepDeviceCaches,
   getSock, getConnectionStatus, getRuntimeInfo, getAllLiveStatuses,
   beginPairing, logoutConnection, removeConnection, requestReconnect,
   startSupervisor, stopAll,

@@ -275,8 +275,21 @@ async function attemptLogin(ip, username, password) {
   }
 }
 
+// Hourly sweep (src/retention.js): signed-out tokens that have expired anyway,
+// login attempt counters past their window and old failure times.
+function sweep(now = Date.now()) {
+  let n = 0;
+  for (const [jti, exp] of revoked) if (exp <= now) { revoked.delete(jti); n++; }
+  for (const [ip, rec] of ipAttempts) {
+    if (rec.lockedUntil <= now && now - rec.windowStart > IP_WINDOW_MS) { ipAttempts.delete(ip); n++; }
+  }
+  const cutoff = now - GLOBAL_WINDOW_MS;
+  while (globalFailures.length && globalFailures[0] < cutoff) { globalFailures.shift(); n++; }
+  return n;
+}
+
 module.exports = {
-  init, isConfigured, isPasswordWeak, attemptLogin,
+  sweep, init, isConfigured, isPasswordWeak, attemptLogin,
   setAdminCookie, clearAdminCookie, hasValidAdminSession, hasSessionCookie, getSession, revokeSession,
   COOKIE_NAME, SESSION_MS,
 };

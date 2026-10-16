@@ -46,4 +46,14 @@ function dropGate(connId) {
   apiHits.delete(connId);
 }
 
-module.exports = { apiRateLimit, dropGate };
+// Hourly sweep (src/retention.js): hits older than the window are useless.
+function sweep(now = Date.now()) {
+  let n = 0;
+  for (const [k, hits] of apiHits) {
+    const keep = hits.filter(t => now - t < API_WINDOW_MS);
+    if (keep.length) apiHits.set(k, keep); else { apiHits.delete(k); n++; }
+  }
+  return n;
+}
+
+module.exports = { apiRateLimit, dropGate, sweep };

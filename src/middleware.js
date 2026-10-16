@@ -125,4 +125,11 @@ function checkConnection(req, res, next) {
   next();
 }
 
-module.exports = { requireDb, requireAdmin, requireAdminPage, connectionAuth, checkConnection };
+// Hourly sweep (src/retention.js): failure counters older than their window.
+function sweepFailures(now = Date.now()) {
+  let n = 0;
+  for (const [ip, rec] of failures) if (now - rec.since > FAIL_WINDOW_MS) { failures.delete(ip); n++; }
+  return n;
+}
+
+module.exports = { requireDb, requireAdmin, requireAdminPage, connectionAuth, checkConnection, sweepFailures };

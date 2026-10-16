@@ -21,6 +21,18 @@ const ACK_STATUS_MAP = { 2: 'sent', 3: 'delivered', 4: 'read', 5: 'played' };
 // are processed; anything older than this is old history and is ignored.
 const APPEND_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const SEEN_MAX = 5_000;
+// Ids of messages already handled, per connection, with the time they were
+// seen. An id is forgotten after 25 hours at the latest (see src/retention.js).
+const { EVENT_RETENTION_MS } = require('./safety/constants');
+const seenByConn = new Map();   // connection id -> Map(message id -> time)
+function pruneSeen(now = Date.now()) {
+  let n = 0;
+  for (const [connId, m] of seenByConn) {
+    for (const [id, t] of m) { if (now - t >= EVENT_RETENTION_MS) { m.delete(id); n++; } else break; }   // oldest first
+    if (!m.size) seenByConn.delete(connId);
+  }
+  return n;
+}
 
 // connId is the connection's database id. Every event is queued for THIS
 // connection's own webhook, signed with its own secret, and filtered by its
@@ -34,11 +46,12 @@ function handleEvents(sock, connId) {
 
   // The same message can arrive twice (for example as an offline message and
   // again live). It is only handled once.
-  const seen = new Map();
+  let seen = seenByConn.get(connId);
+  if (!seen) { seen = new Map(); seenByConn.set(connId, seen); }
   const firstTime = (id) => {
     if (!id) return true;
     if (seen.has(id)) return false;
-    seen.set(id, 1);
+    seen.set(id, Date.now());
     if (seen.size > SEEN_MAX) seen.delete(seen.keys().next().value);
     return true;
   };
@@ -61,9 +74,16 @@ function handleEvents(sock, connId) {
         learnMapping(connId, message.key);
 
         // The safety engine learns who has messaged this number: people who
-        // wrote to us are replies, not first contact.
+        // wrote to us are replies, not cold outreach.
         if (!message.key.fromMe && jid !== 'status@broadcast' && jids.isIndividual(jid)) {
           safety.noteInbound(connId, [jid, message.key.remoteJidAlt, store.pnForLid(connId, jid), store.lidForPn(connId, jid)].filter(Boolean), toMs(message.messageTimestamp));
+        }
+
+        // A number seen only through a shared group is remembered (memory, 25 hours)
+        // so cold outreach to it can be limited more tightly.
+        if (!message.key.fromMe && jid.endsWith('@g.us') && message.key.participant) {
+          const who = jidNormalizedUser(message.key.participant);
+          safety.noteGroupSeen(connId, [who, message.key.participantAlt, store.pnForLid(connId, who), store.lidForPn(connId, who)].filter(Boolean), toMs(message.messageTimestamp));
         }
 
         if (jid === 'status@broadcast') { await handleStatus(sock, message, msgContent, connId, wantsMedia()); continue; }
@@ -85,7 +105,8 @@ function handleEvents(sock, connId) {
   });
 
   // Conversations that already existed before this service saw them count as
-  // known contacts, not first contact.
+  // known contacts, not cold outreach. A chat the gateway itself started by cold
+  // outreach does not count: the engine keeps that number cold until it replies.
   const markChats = (chats) => {
     for (const c of chats || []) {
       if (c && c.id && jids.isIndividual(jidNormalizedUser(c.id))) {
@@ -119,6 +140,14 @@ function handleEvents(sock, connId) {
   });
 
   sock.ev.on('group-participants.update', ({ id, participants, action }) => {
+    try {
+      const forms = [];
+      for (const p of participants || []) {
+        if (typeof p === 'string') forms.push(p);
+        else if (p && typeof p === 'object') { if (p.id) forms.push(p.id); if (p.phoneNumber) forms.push(p.phoneNumber); if (p.lid) forms.push(p.lid); }
+      }
+      if (forms.length) safety.noteGroupSeen(connId, forms.map(f => { try { return jidNormalizedUser(f); } catch { return f; } }));
+    } catch { /* never let this break the webhook event */ }
     enqueue(connId, 'group.participants.update', { groupId: id, participants, action });
   });
 
@@ -318,4 +347,4 @@ function isMediaMessage(m) {
   return !!(m && (m.imageMessage || m.videoMessage || m.audioMessage || m.documentMessage || m.stickerMessage));
 }
 
-module.exports = { handleEvents, getMessageType, unwrapMessage, extractText, toMs };
+module.exports = { handleEvents, getMessageType, unwrapMessage, extractText, toMs, pruneSeen, forgetSeen: (connId) => seenByConn.delete(connId) };
