@@ -24,7 +24,7 @@ function fromRow(r) {
 
 const iso = (t) => (t ? new Date(t).toISOString() : null);
 
-// Rows posted within the keep window (48 hours), oldest first.
+// Rows posted within the keep window (25 hours), oldest first.
 async function load(connId, keepMs) {
   const res = await db.query(
     `SELECT ${COLS} FROM gw_auto_status
