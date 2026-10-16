@@ -1,39 +1,68 @@
+<div align="center">
+
 # ADVIX-MD
 
-A self-hosted WhatsApp to HTTP gateway built on Node, Express and Baileys. Every WhatsApp number is a separate connection with its own API key, webhook URL, signing secret and settings, all managed from a dashboard. Inbound events become signed webhook calls; outbound actions are plain HTTP requests. Built for n8n, works with anything that speaks HTTP.
+**A self-hosted WhatsApp to HTTP gateway for n8n and anything else that speaks HTTP.**
 
-Version 1.2.1 adds automatic status viewing and liking (off by default, switched on per connection). Version 1.2.0 added ban protection (a per-connection safety engine with warm-up limits, human-like pacing and a queue), a more reliable webhook delivery queue, and fixes for status handling and offline messages.
+Many numbers, one gateway. Signed webhooks in, plain HTTP out, a safety engine in between.
 
-Contents: [Deploy on Render](#deploy-on-render) | [Database](#database-setup) | [Environment variables](#environment-variables) | [Add a connection](#add-and-link-a-connection) | [Authentication](#authentication) | [Ban protection](#ban-protection) | [API reference](#api-reference) | [Webhooks](#webhooks) | [Phone number format](#phone-number-format)
+`Node` &nbsp;|&nbsp; `Express` &nbsp;|&nbsp; `Baileys 6.7.22` &nbsp;|&nbsp; `Postgres` &nbsp;|&nbsp; `Render`
+
+Version 1.5.0
+
+</div>
 
 ---
 
-## Deploy on Render
+## At a glance
 
-1. Create a Postgres database (Supabase or Aiven free tier both work, see [Database setup](#database-setup)) and copy its connection string.
+| | |
+|---|---|
+| **Connections** | Every WhatsApp number is its own connection with its own API key, webhook URL, signing secret and settings. |
+| **Inbound** | Events become signed webhook calls. Failed deliveries are retried for at most 5 minutes, then deleted. |
+| **Outbound** | Plain HTTP requests with an `X-API-Key` header. Every send passes the safety engine. |
+| **Safety** | Warm-up limits, human-like pacing, a queue, cold outreach rules and a protected pause. Limits can be lowered, never raised. |
+| **Storage** | Postgres holds settings, logins and the saved safety state. Nothing is kept longer than 25 hours except configuration. |
+| **Dashboard** | Phone first. Connections, chats, contacts, groups, status, API reference, safety guide and settings. |
+
+> **Note.** No persistent disk is needed. Everything that must survive a redeploy lives in Postgres.
+
+## Contents
+
+| Start here | Use it | Understand it |
+|---|---|---|
+| [1. Deploy](#1-deploy-on-render) | [5. Add a connection](#5-add-and-link-a-connection) | [8. Ban protection](#8-ban-protection) |
+| [2. Database](#2-database-setup) | [6. Dashboard](#6-the-dashboard) | [9. Webhooks](#9-webhooks) |
+| [3. Environment variables](#3-environment-variables) | [7. Authentication](#7-authentication) | [10. Data retention](#10-data-retention) |
+| [4. Upgrading](#4-upgrading) | [11. API reference](#11-api-reference) | [13. Phone number format](#13-phone-number-format) |
+| | [12. n8n examples](#12-n8n-examples) | [14. What changed](#14-what-changed-by-version) |
+
+---
+
+## 1. Deploy on Render
+
+1. Create a Postgres database (the Supabase or Aiven free tier both work, see [Database setup](#2-database-setup)) and copy its connection string.
 2. Push this repository to GitHub. In Render choose New, Web Service, and select it.
 3. Set Build command `npm install`, Start command `node index.js`, and Health check path `/health`.
-4. Under Environment add the variables from the [table below](#environment-variables). At minimum: `DATABASE_URL`, `ENCRYPTION_KEY`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `BASE_URL`.
+4. Under Environment add the variables from the [table below](#3-environment-variables). At minimum: `DATABASE_URL`, `ENCRYPTION_KEY`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `BASE_URL`.
 5. Deploy. The service starts listening immediately and connects to the database in the background, so the deploy goes green even if the database is slow. If the database cannot be reached, `GET /health` still returns 200 and shows the exact state, and the dashboard shows a banner with the reason.
-6. Open `<BASE_URL>/dashboard` (or `<BASE_URL>/<ADMIN_PATH>/dashboard` if you set `ADMIN_PATH`), sign in, and [add your first connection](#add-and-link-a-connection).
-
-No persistent disk is needed. Everything that must survive a redeploy lives in Postgres.
+6. Open `<BASE_URL>/dashboard` (or `<BASE_URL>/<ADMIN_PATH>/dashboard` if you set `ADMIN_PATH`), sign in, and [add your first connection](#5-add-and-link-a-connection).
 
 **Redeploys.** Render runs the old and new instance side by side for a short while. Each connection has a lease in the database, and only the instance holding it runs that WhatsApp socket, so the two never fight over an account. On shutdown the old instance closes sockets without logging out, saves the safety counters and releases its leases. The new instance reconnects every linked connection by itself, with its existing credentials and no re-pairing. To avoid looking like a mass reconnect from one address, the first connection reconnects at once and the others follow with random 20 to 60 second gaps.
 
-The public root path `/` serves the landing page. The interface uses the system font stack and inline icons only; nothing is loaded from other sites except the optional Buy Me A Coffee widget on the dashboard. It does not link to the login page or the dashboard.
+**The public root.** The path `/` serves the landing page. The interface uses the system font stack and inline icons only. Nothing is loaded from other sites except the optional Buy Me A Coffee widget on the dashboard. The landing page does not link to the login page or the dashboard.
 
 ---
 
-## Database setup
+## 2. Database setup
 
-The tables (`gw_` prefix) are created automatically on boot inside one transaction guarded by a Postgres advisory lock. There is no SQL to run by hand. Every change in a new version is additive (new tables and columns only). Version 1.2.0 added the table `gw_safety_state`. Version 1.2.1 adds the table `gw_auto_status` and one column, `auto_status`, on `gw_connections` (empty by default, which means everything off). Version 1.2.2 adds the small table `gw_auto_actions` (a ledger of views and likes used for the daily limits). Version 1.3.0 adds no tables; the global settings are stored in the existing `gw_meta` table.
+The tables (`gw_` prefix) are created automatically on boot inside one transaction guarded by a Postgres advisory lock. There is no SQL to run by hand. Every change in a new version is additive (new tables and columns only). See [what changed by version](#14-what-changed-by-version) for the additions.
 
 TLS is controlled only by `DATABASE_SSL`. Any `sslmode=` in the connection string is removed, because it would silently override the setting.
 
 ### Supabase
 
-Do not use the "Direct connection" host (`db.<ref>.supabase.co`): it only works over IPv6 and Render has no IPv6. Use the pooler:
+Do not use the "Direct connection" host (`db.<ref>.supabase.co`). It only works over IPv6 and Render has no IPv6. Use the pooler:
 
 1. Supabase dashboard, Connect, Session pooler (port `5432`).
 2. Copy that string. The user looks like `postgres.<project-ref>`, the host like `aws-0-<region>.pooler.supabase.com`.
@@ -51,7 +80,7 @@ To skip certificate verification, leave `DATABASE_SSL=require` (the default).
 
 ### If it will not connect
 
-The real error code and message are written to the Render logs on every failed attempt (the connection string never is), and the short reason is shown in the dashboard banner and in `GET /health`.
+The real error code and message are written to the Render logs on every failed attempt (the connection string never is). The short reason is shown in the dashboard banner and in `GET /health`.
 
 | You see | Meaning |
 |---|---|
@@ -64,9 +93,9 @@ The real error code and message are written to the Render logs on every failed a
 
 ---
 
-## Environment variables
+## 3. Environment variables
 
-These are the only variables the app reads. Versions 1.2.0 and 1.2.1 did not add, rename or remove any.
+These are the only variables the app reads. No version since 1.2.0 has added, renamed or removed one.
 
 | Variable | Required | What it does |
 |---|:---:|---|
@@ -75,24 +104,32 @@ These are the only variables the app reads. Versions 1.2.0 and 1.2.1 did not add
 | `DATABASE_CA_CERT` | no | Provider CA certificate (PEM) for `DATABASE_SSL=verify`. |
 | `ENCRYPTION_KEY` | yes | Encrypts credentials and webhook secrets, and signs the admin login cookie. Refuses to start if missing or weak. Never change it after first use. |
 | `ADMIN_USERNAME` | yes | Dashboard login. |
-| `ADMIN_PASSWORD` | yes | Dashboard login. Use 12 or more characters; a short or weak one only produces a warning in the logs. |
+| `ADMIN_PASSWORD` | yes | Dashboard login. Use 12 or more characters. A short or weak one only produces a warning in the logs. |
 | `ADMIN_PATH` | no | Hides the login page and dashboard under a path of your choice, for example `my-private-area`, giving `<BASE_URL>/my-private-area/login`. Leave empty for the plain `/login` and `/dashboard`. |
 | `BASE_URL` | yes | Public URL of this service, used for media links. |
-| `MAX_CONNECTIONS` | no | Maximum number of WhatsApp connections. Default `3`. |
+| `MAX_CONNECTIONS` | no | Starting value for the maximum number of connections. Default `3`. The dashboard can change it. |
 | `PORT` | no | Default `3000` (Render sets it). |
 | `LOG_LEVEL` | no | `warn` (default), `error`, `info` or `debug`. Secrets are never logged. |
 
-The ban protection limits are not environment variables on purpose: they are fixed in `src/safety/constants.js` and cannot be raised.
+The ban protection limits are not environment variables on purpose. They are fixed in `src/safety/constants.js` and cannot be raised.
 
-### Generating secrets
-
-`ENCRYPTION_KEY` (64 hex characters): `openssl rand -hex 32`, or `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Store a copy somewhere safe. If it is lost, existing links cannot be recovered and every connection must be linked again.
-
-`ADMIN_PASSWORD`: any long random string, for example `openssl rand -base64 24`.
+**Generating secrets.** `ENCRYPTION_KEY` (64 hex characters): `openssl rand -hex 32`. Store a copy somewhere safe. If it is lost, existing links cannot be recovered and every connection must be linked again. `ADMIN_PASSWORD`: any long random string, for example `openssl rand -base64 24`.
 
 ---
 
-## Add and link a connection
+## 4. Upgrading
+
+Copy the new files over the old ones and redeploy. Nothing else is needed.
+
+- Every database change is additive and runs by itself on boot.
+- No environment variable is added, renamed or removed.
+- Existing connections keep running with no re-pairing and no change to their API keys, signing secrets, webhook addresses or settings.
+- Existing endpoints, request fields and response shapes are unchanged. Responses only gain fields.
+- A number that was a known sender or had a chat before the upgrade does not become cold outreach afterwards, because the saved known senders list is kept.
+
+---
+
+## 5. Add and link a connection
 
 1. Open the dashboard and sign in.
 2. On the Connections screen press Add connection. Step 1: enter a name (for example `main`) and, optionally, your n8n webhook URL.
@@ -100,13 +137,30 @@ The ban protection limits are not environment variables on purpose: they are fix
 4. Step 3: enter the phone number with country code (digits only, no plus sign) and press Get pairing code.
 5. On the phone: WhatsApp, Settings, Linked Devices, Link a Device, "Link with phone number instead", and enter the code.
 6. The screen switches to Connected. The link is stored encrypted in the database and survives redeploys.
-7. Open the connection and use the Webhook and keys tab to choose which events are forwarded (presence and contact updates are off by default), whether inbound media is downloaded, and the maximum file size (default 20 MB, never more than 50 MB).
-
-The dashboard has these places: Connections (the list and the detail page with Overview, Webhook and keys, Activity, Auto status and Danger zone tabs), Chats, Contacts, Groups, Status, API reference, Safety guide, Settings, and Account. Chats, Contacts, Groups and Status act on one connection at a time, chosen with the switcher in the top bar (the choice is kept in the page address and in the browser). They show a button to the right place when no connection exists or the chosen one is not connected. Every send shows its safety result in plain words (sent, queued with the reason and wait, or refused with the reason and retry time), and usage bars show the limits. History is limited to what arrived since the connection started. The API reference page lists every route with copyable curl and n8n examples, and the Safety guide reads its numbers from the server. Settings holds the global values stored in the database: the maximum number of connections (1 to 50, the `MAX_CONNECTIONS` variable is only the starting value), the largest media file any connection may accept (1 to 50 MB) and the webhook retry count (1 to 10). Account shows who is signed in and when the 6 hour session ends.
+7. Open the connection and use the Webhook and keys tab to choose which events are forwarded (presence and contact updates are off by default), whether inbound media is downloaded, the largest file size (default 20 MB, never more than 50 MB) and how long failed deliveries are retried.
 
 A number that has just been linked starts its [warm-up](#warm-up-by-connection-age) from day 1. Reconnecting an already linked number never restarts it.
 
 To call the API for a connection, send its key: `X-API-Key: <key>`. The key identifies the connection, so paths such as `/send/text` need no connection name.
+
+---
+
+## 6. The dashboard
+
+| Place | What it does |
+|---|---|
+| **Connections** | The list, and a detail page per connection with Overview, Webhook and keys, Activity, Auto status and Danger zone tabs. |
+| **Chats, Contacts, Groups, Status** | Act on one connection at a time, chosen with the switcher in the top bar (the choice is kept in the page address and in the browser). They show a button to the right place when no connection exists or the chosen one is not connected. |
+| **API reference** | Every route with copyable curl and n8n examples. |
+| **Safety guide** | Reads its numbers from the server. |
+| **Settings** | Global values stored in the database (see below), and a read-only card, What is kept and for how long. |
+| **Account** | Who is signed in and when the 6 hour session ends. |
+
+Every send shows its safety result in plain words (sent, queued with the reason and wait, or refused with the reason and retry time), and usage bars show the limits. History is limited to what arrived since the connection started.
+
+**Settings holds:** the maximum number of connections (1 to 50), the largest media file any connection may accept (1 to 50 MB) and the webhook retry count (1 to 10, the most attempts for one event; each connection's retry window can end them sooner).
+
+**The Webhook and keys tab holds:** the webhook address, the events to send, media download and size, the retry window in minutes (0 to 5, default 5), a test button, a Recent deliveries card (the last 50 attempts) and the key and secret rotation.
 
 ### Admin login
 
@@ -114,11 +168,11 @@ To call the API for a connection, send its key: `X-API-Key: <key>`. The key iden
 - A login lasts exactly 6 hours and activity does not extend it. The cookie is `HttpOnly`, `Secure` and `SameSite=Strict`.
 - Changing `ADMIN_PASSWORD` or `ENCRYPTION_KEY` signs every device out.
 - Each client address may fail 5 times and is then locked out for 15 minutes. Many failures across addresses slow every attempt progressively.
-- With `ADMIN_PATH` set, the login page, dashboard, their files and the sign-in API live under that path and `/login` and `/dashboard` do not exist.
+- With `ADMIN_PATH` set, the login page, dashboard, their files and the sign-in API live under that path, and `/login` and `/dashboard` do not exist.
 
 ---
 
-## Authentication
+## 7. Authentication
 
 | Caller | How it identifies the connection |
 |---|---|
@@ -133,25 +187,25 @@ A key can only act on its own connection (another connection's name returns 403)
 
 ---
 
-## Ban protection
+## 8. Ban protection
 
-Every outbound action that can get a number restricted passes through a per-connection safety engine (`src/safety`). It is built for automation: replying to people who message the number is low risk and allowed in volume. It only stops the patterns that actually get numbers restricted: sudden volume from a new number, mass cold messaging, bursts, the same text to many strangers, and bulk lookups or group actions.
+Every outbound action that can get a number restricted passes through a per-connection safety engine (`src/safety`). It is built for automation. Replying to people who message the number is low risk and allowed in volume. The engine only stops the patterns that actually get numbers restricted: sudden volume from a new number, cold messaging, bursts, the same text to many strangers, and bulk lookups or group actions.
 
-Limits are per connection, never shared. The limits are hard ceilings in code. They cannot be raised by an environment variable or from the dashboard. A connection can only lower them with its `limitScale` setting (`PUT /sessions/<name>` with `{ "settings": { "limitScale": 0.5 } }`, range 0.1 to 1).
+Limits are per connection, never shared. They are hard ceilings in code. They cannot be raised by an environment variable or from the dashboard. A connection can only lower them with its `limitScale` setting (`PUT /sessions/<name>` with `{ "settings": { "limitScale": 0.5 } }`, range 0.1 to 1).
 
 Read the real numbers from a running service: `GET /safety/limits`.
 
 ### Warm-up by connection age
 
-Age is the time since the connection was first linked. After day 21 the ceiling applies for good. A connection linked for more than 21 days, or one with no recorded link time (linked before this version), gets the ceiling at once.
+Age is the time since the connection was first linked. After day 21 the ceiling applies for good. A connection linked for more than 21 days, or one with no recorded link time, gets the ceiling at once.
 
-| Connection age | All messages per day | First contact messages per day |
-|---|---:|---:|
-| Days 1 to 3 | 200 | 10 |
-| Days 4 to 7 | 400 | 20 |
-| Days 8 to 14 | 700 | 40 |
-| Days 15 to 21 | 1000 | 60 |
-| After day 21 (ceiling) | 1500 | 100 |
+| Connection age | All messages per day | Cold outreach per day | Group-only cold outreach per day |
+|---|---:|---:|---:|
+| Days 1 to 3 | 200 | 10 | 5 |
+| Days 4 to 7 | 400 | 20 | 10 |
+| Days 8 to 14 | 700 | 40 | 20 |
+| Days 15 to 21 | 1000 | 60 | 30 |
+| After day 21 (ceiling) | 1500 | 100 | 50 |
 
 Other limits at the ceiling. Earlier ages use proportionally lower values (scaled by daily messages divided by 1500) but never below half of the ceiling value.
 
@@ -172,25 +226,45 @@ Other limits at the ceiling. Earlier ages use proportionally lower values (scale
 
 Counters use rolling windows (the last 24 hours, hour or minute), not a midnight reset.
 
-### First contact and replies
+### Cold outreach and replies
 
-First contact means messaging a number that has never messaged this connection. It is the highest risk action, so it has its own small daily cap, slower pacing, and a registration check. Replying to someone who messaged in the last 24 hours is low risk: it is not first contact and only counts towards the overall message limits. People who have messaged the connection at any time are not first contact either. Conversations that already existed in WhatsApp when the service saw them count as known.
+**Cold outreach** means this connection starts a conversation with a number that is not a saved contact on the phone, has no chat on the phone, and has not messaged this connection. The rule exists to stop someone from collecting numbers, for example from groups, and sending automated messages to people they have never chatted with.
 
-Before a first contact message the number is checked against WhatsApp (cached for 5 days if registered, 6 hours if not). A number that is not registered is refused with `422` and the rule `number_not_on_whatsapp`, and the message is not counted.
+Answering a person who wrote first is never cold outreach, however new their number is. It only counts towards the overall message limits.
+
+A number is **not** cold when any of these is true:
+
+- It is a saved contact: a contact record from the phone that carries a saved name. A push name alone (the name a person chose for themselves, seen on a message) does not count.
+- It has a chat on the phone that this gateway did not start.
+- It has sent a message to this connection.
+- It is on the saved known senders list.
+
+Anything unknown, or not synced yet, counts as cold. `GET /safety/classify/<number>` shows how the engine sees a number.
+
+**No reply, no second cold message.** After a cold message to a number (sent, or still waiting in the queue), further messages to that number are refused with `409` and the rule `awaiting_reply` until that number replies. A chat that the gateway starts appears as a new chat on the phone. That does not make the number known: it stays cold until the person actually replies. The record is kept for 25 hours. After it expires the number is treated as cold again and counts against the daily cap.
+
+**Numbers seen only through a shared group** (as a participant or the sender of a group message, and not a contact, not a chat, not a sender to this connection) get a tighter cap: half of the daily cold outreach cap for the connection's age, rounded up and never below 2. Those messages also count inside the normal cap. This information is kept in memory for 25 hours at most. Where a number is not known to come from a group it is plain cold.
+
+**Registration check.** Before a cold message the number is checked against WhatsApp, and the answer is cached for at most 25 hours (6 hours for numbers that are not registered). A number that is not registered is refused with `422` and the rule `number_not_on_whatsapp`, and the message is not counted.
+
+> **After a restart.** Contacts and chats are kept in memory only and are rebuilt from WhatsApp events. After a restart they may be incomplete until WhatsApp sends them again. The saved known senders list (people who messaged this number, and chats seen earlier) is what protects those numbers from being treated as cold in the meantime. The gateway does not write contacts or chats to the database.
+
+The JSON key names stay as they were (`firstContactPerDay`, `first_contact_daily_limit`, `first_contact_pacing`, `low_reply_ratio`). New keys sit beside them (`coldOutreachPerDay`, `groupColdOutreachPerDay`).
 
 ### Human-like timing
 
-- Between messages: a random 1.5 to 5 seconds when replying to someone who messaged in the last 24 hours, 3 to 10 seconds to people who messaged before, and a random 8 to 25 seconds between first contact messages. Reactions and status actions use 1 to 3 seconds, group actions 3 to 8 seconds.
+- Between messages: a random 1.5 to 5 seconds when replying to someone who messaged in the last 24 hours, 3 to 10 seconds to people who messaged before, and a random 8 to 25 seconds between cold outreach messages. Reactions and status actions use 1 to 3 seconds, group actions 3 to 8 seconds.
 - Before each text send the connection shows typing for a time proportional to the message length (with random variation), then stops typing and sends.
 - Sends never go out at perfectly regular intervals.
-- The connection is never marked online on connect. Presence updates and read receipts are only ever sent when an API call explicitly asks for them (`/send/typing`, `/send/read`, `/chats/:id/read`, `/status/view`). Automatic read receipts are impossible by construction.
+- The connection is never marked online on connect. Presence updates and read receipts are only ever sent when an API call explicitly asks for them (`/send/typing`, `/send/read`, `/chats/:id/read`, `/status/view`).
 
 ### Duplicates and bulk
 
 - The exact same message to the same recipient within 60 seconds is refused (`duplicate_message`).
-- The same text to more than 5 different first contact recipients within an hour is stopped (`identical_bulk_message`). Vary the text or wait.
+- The same text to more than 5 different cold recipients within an hour is stopped (`identical_bulk_message`). Vary the text or wait.
+- To protect against your own retries, send an [Idempotency-Key](#sending-twice-by-accident).
 
-### Queue, 202 and 429
+### Queue, 202, 409 and 429
 
 When a send cannot go out right now it is queued (bounded, per connection). A queued item older than 30 minutes is dropped.
 
@@ -198,14 +272,29 @@ When a send cannot go out right now it is queued (bounded, per connection). A qu
 |---|---|---|
 | `200` | The action finished within about 25 seconds | The normal success body, for example `{ "success": true, "messageId": "..." }` |
 | `202` | It is still waiting after about 25 seconds, or the wait is clearly longer | `{ "success": true, "queued": true, "status": "queued", "queueId": "...", "rule": "...", "reason": "...", "estimatedWaitSeconds": 40 }`. The outcome arrives as a `send.completed` or `send.failed` webhook event. |
+| `409` | A cold message to this number is still waiting for a reply | `{ "success": false, "error": "...", "rule": "awaiting_reply" }` |
 | `429` with `Retry-After` | A daily limit is used up, the queue is full, a duplicate or bulk rule applies, or the connection is in a protected pause | `{ "success": false, "error": "...", "rule": "daily_message_limit", "retryAfterSeconds": 3600, "limit": 1500, "used": 1500 }` |
-| `422` | The number is not on WhatsApp, or one request needs more than the daily limit allows | `{ "success": false, "error": "...", "rule": "number_not_on_whatsapp" }` |
+| `422` | The number is not on WhatsApp, one request needs more than the daily limit allows, or an idempotency key was reused for a different request | `{ "success": false, "error": "...", "rule": "number_not_on_whatsapp" }` |
 
-Every `rule` value: `daily_message_limit`, `first_contact_daily_limit`, `reaction_daily_limit`, `status_post_daily_limit`, `status_view_daily_limit`, `status_interaction_daily_limit`, `group_create_daily_limit`, `group_add_daily_limit`, `group_remove_daily_limit`, `number_check_hourly_limit`, `lookup_daily_limit`, `queue_full`, `duplicate_message`, `identical_bulk_message`, `number_not_on_whatsapp`, `protected_pause`. In a `202` the `rule` explains the delay: `pacing`, `first_contact_pacing`, `queue_position`, `minute_message_limit`, `hourly_message_limit`, `number_check_hourly_limit`, `waiting_for_connection`, `health_slowdown`.
+Every `rule` value: `daily_message_limit`, `first_contact_daily_limit`, `group_cold_outreach_daily_limit`, `awaiting_reply`, `reaction_daily_limit`, `status_post_daily_limit`, `status_view_daily_limit`, `status_interaction_daily_limit`, `group_create_daily_limit`, `group_add_daily_limit`, `group_remove_daily_limit`, `number_check_hourly_limit`, `lookup_daily_limit`, `queue_full`, `duplicate_message`, `identical_bulk_message`, `number_not_on_whatsapp`, `protected_pause`, `idempotency_key_reused`, `invalid_idempotency_key`. In a `202` the `rule` explains the delay: `pacing`, `first_contact_pacing`, `queue_position`, `minute_message_limit`, `hourly_message_limit`, `number_check_hourly_limit`, `waiting_for_connection`, `health_slowdown`.
+
+### Sending twice by accident
+
+Send routes (`/send/...` and the `/status/...` posts) accept an optional `Idempotency-Key` header, or an `idempotencyKey` field in a JSON body, of 1 to 128 printable characters with no spaces.
+
+| Situation | Result |
+|---|---|
+| The same key arrives again for the same connection within 3 minutes | Nothing is sent again. The original answer comes back with `"duplicate": true`. A `202` answer repeats the same `queueId`. |
+| The first request is still running | The second one waits and returns the same result. |
+| The same key with a different request | `422` with the rule `idempotency_key_reused`. |
+| The first request was refused or failed | It is not remembered. Retrying with the same key runs again, because nothing was sent. |
+| No key | Behaves exactly as before. |
+
+Keys are kept in memory only, per connection, for exactly 3 minutes. A restart forgets them. For file uploads (multipart), send the key as the header; the upload is compared by its type and size.
 
 ### Health, slowdown and protected pause
 
-The engine watches each connection: the failure rate over the last 50 sends (above about 15 percent slows it down), repeated rejected sends, repeated disconnects in a short time, a very low reply ratio once at least 20 first contacts have been made that day, and any forbidden or logged-out reason from WhatsApp.
+The engine watches each connection: the failure rate over the last 50 sends (above about 15 percent slows it down), repeated rejected sends, repeated disconnects in a short time, a very low reply ratio once at least 20 cold outreach messages have been made that day, and any forbidden or logged-out reason from WhatsApp.
 
 - Warning signs increase the delays (health rating `caution`). Normal use, including steady automatic replies, never triggers this.
 - Serious signs start a protected pause of a few hours (health rating `protected_pause`): a failure rate above 40 percent, 10 rejected sends in a row, 6 disconnects in 10 minutes, or a forbidden or logged-out disconnect (24 hours). During a pause sends are refused with `429` and `Retry-After`, a `connection.paused` webhook event is sent, and `connection.resumed` when it ends.
@@ -218,27 +307,210 @@ The engine watches each connection: the failure rate over the last 50 sends (abo
 |---|---|---|
 | GET | `/safety` | Today's usage against the limits for every action type, the warm-up stage and when the ceiling next rises, the health rating (`good`, `caution`, `protected_pause`) with a plain sentence, the end of any pause, and the queue length |
 | GET | `/safety/limits` | The constants themselves: ceilings, warm-up schedule, pacing ranges, thresholds |
+| GET | `/safety/classify/:jid` | How the engine sees a number right now: `cold_outreach`, `reply` or `known`, with the reason |
 | GET | `/safety/queue/:queueId` | State of a queued or recently finished action |
 | GET | `/activity` | Recent events for the connection (connected, disconnected, paused, resumed, failed send, message sent), newest first |
 
-### Webhook events from the safety engine
+---
 
-`send.completed` (`queueId`, `action`, `to`, `messageId`), `send.failed` (`queueId`, `action`, `to`, `error`, `rule`), `connection.paused` (`reason`, `code`, `pausedAt`, `resumesAt`) and `connection.resumed`. These are always delivered to a connection that has a webhook URL, whatever its event filter says.
+## 9. Webhooks
+
+Every event is sent to the connection's own webhook URL as a signed `POST`:
+
+```json
+{
+  "event": "message.received",
+  "connectionId": "0b9c5a52-6f0e-4d52-9c33-0e6a3d7a1f10",
+  "connectionName": "main",
+  "timestamp": 1718000000000,
+  "data": { }
+}
+```
+
+### Delivery rules
+
+Delivery never blocks message handling. Each connection has its own small in-memory queue (at most 500 waiting events; the oldest are dropped beyond that). Several deliveries run at once, so events can arrive slightly out of order. Use `timestamp` and `X-ADVIX-Delivery` if order or duplicates matter.
+
+| Receiver answer | What happens |
+|---|---|
+| Any `2xx` | Delivered. Done. |
+| `404` or `410` | The receiver is not active. The event is dropped at once, never retried, and no copy is kept. |
+| Other `4xx`, except `408` and `429` | Not retried. Logged with the status and dropped. |
+| `408`, `429`, `5xx`, a timeout or a network error | Temporary. Retried after about 5 seconds, 20 seconds, 60 seconds and then every 2 minutes, with random jitter, while the event is younger than the connection's retry window. |
+
+**The retry window** is a per-connection setting, `webhookRetryMinutes`, from 0 to 5 minutes (default 5). It can never exceed 5 minutes. With 0 there are no retries at all. When an event reaches the age of the window it is deleted, and it is never delivered later, even if the receiver recovers a second afterwards. This also holds while the circuit breaker is open. A receiver that has just been switched on never receives a flood of old events. The global webhook retry count in Settings is the most attempts for one event, and it can only make an event end sooner, never outlive the window.
+
+**When a receiver recovers,** the events younger than the window that were waiting are delivered oldest first, one at a time, with a random gap of 1 to 3 seconds. Events that were held back carry two extra fields at the top level of the body, beside `timestamp`: `"delayed": true` and `"ageSeconds"` (the age of the event when it was delivered). Events delivered on the first attempt do not carry them, so existing workflows are unaffected. The signature covers the exact body that is sent.
+
+**Nothing about a failed delivery is written to the database.** A restart drops whatever was waiting. There is no replay button and no way to bring a dropped event back.
+
+After repeated failures a circuit breaker stops contacting a dead receiver for a while (30 seconds, doubling up to 10 minutes) and then probes it with a single request. Redirects are not followed, so use the final URL.
+
+**The delivery log.** `GET /deliveries` returns the last 50 attempts for the connection, newest first: time, event type, delivery id, outcome (`delivered`, `will retry`, `dropped`, `expired`), status code or error class, attempt number and the reason when dropped. It is kept in memory, for at most 25 hours, and never contains message content, request bodies, headers or secrets. The dashboard shows it on the Webhook and keys tab.
+
+Webhook URLs must be `https://` when `BASE_URL` is https, and must not point to a private, loopback, link-local or cloud-metadata address. This is checked when the URL is saved and again on every delivery. `media.url` is a signed link that stops working after 7 minutes. The file itself is deleted after 7 minutes, and an expired or deleted link answers `410` with the error `File expired and deleted. Media is kept for 7 minutes after it is received.`.
+
+### Verifying the signature
+
+Each request carries these headers. No API key is ever sent.
+
+| Header | Value |
+|---|---|
+| `X-ADVIX-Signature` | `sha256=` followed by the hex HMAC SHA-256 |
+| `X-ADVIX-Timestamp` | Unix time in seconds when this attempt was sent |
+| `X-ADVIX-Event` | The event name |
+| `X-ADVIX-Delivery` | Unique id, the same across retries (use it to de-duplicate) |
+
+The HMAC key is the connection's webhook signing secret and the signed text is `<timestamp>.<raw request body>`. Reject the request if the signature does not match or the timestamp is more than about 5 minutes old.
+
+**Verifying in n8n.** Set the Webhook node's Options, "Raw Body" to on, so the exact bytes are available as binary data. Then add a Code node right after the Webhook node (Run Once for All Items) with the secret stored in a credential or variable instead of the code:
+
+```js
+const crypto = require('crypto');                     // allow with NODE_FUNCTION_ALLOW_BUILTIN=crypto on self-hosted n8n
+const SECRET = $env.ADVIX_WEBHOOK_SECRET;             // or paste the secret here for a quick test
+const item = $input.first();
+
+const headers = item.json.headers;
+const ts = headers['x-advix-timestamp'];
+const sig = headers['x-advix-signature'] || '';
+const raw = Buffer.from(item.binary.data.data, 'base64').toString('utf8');   // the raw body
+
+const expected = 'sha256=' + crypto.createHmac('sha256', SECRET).update(`${ts}.${raw}`).digest('hex');
+const a = Buffer.from(expected), b = Buffer.from(sig);
+const fresh = Math.abs(Date.now() / 1000 - Number(ts)) <= 300;
+const valid = fresh && a.length === b.length && crypto.timingSafeEqual(a, b);
+
+if (!valid) throw new Error('Invalid ADVIX signature');
+return [{ json: JSON.parse(raw) }];
+```
+
+Anything after the Code node only runs for authentic requests. Plain Node:
+
+```js
+function verify(rawBody, headers, secret) {
+  const ts = headers['x-advix-timestamp'];
+  if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;
+  const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex');
+  const a = Buffer.from(expected), b = Buffer.from(headers['x-advix-signature'] || '');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+```
+
+### Events
+
+| Event | Trigger |
+|---|---|
+| `message.received` | New inbound message, including messages that arrived while the service was reconnecting |
+| `message.status` | Delivery ack changed: `sent`, `delivered`, `read`, `played` |
+| `message.reaction` | Reaction added or removed |
+| `message.deleted` | Message deleted |
+| `message.edited` | Message edited |
+| `status.received` | Someone posted or deleted a status |
+| `status.auto_viewed` | The automatic feature viewed a status. Data: `statusKey`, `messageId`, `poster`, `posterPhone`, `postedAt`, `viewedAt`, `likeScheduled` (on by default) |
+| `status.auto_liked` | The automatic feature liked a status it had viewed. Data: `statusKey`, `messageId`, `poster`, `posterPhone`, `postedAt`, `viewedAt`, `likedAt` (on by default) |
+| `group.participants.update` | Member added, removed, promoted or demoted |
+| `group.updated` | Group name, description or settings changed |
+| `call.received` | Incoming voice or video call |
+| `contact.updated` | Contact name or pushname changed (off by default) |
+| `presence.update` | Online, typing or offline presence (off by default) |
+| `send.completed`, `send.failed` | A queued send finished or failed (always delivered). Data: `queueId`, `action`, `to`, and `messageId` or `error` and `rule`. |
+| `connection.paused`, `connection.resumed` | Protected pause started or ended (always delivered). Data: `reason`, `code`, `pausedAt`, `resumesAt`. |
+
+The system events (`send.completed`, `send.failed`, `connection.paused`, `connection.resumed`) are always delivered to a connection that has a webhook URL, whatever its event filter says, and follow the same delivery rules.
+
+### `message.received` data
+
+```json
+{
+  "chatId":          "254712345678@s.whatsapp.net",
+  "messageId":       "ABCDEF123456",
+  "fromMe":          false,
+  "sender":          "254712345678@s.whatsapp.net",
+  "senderPhone":     "254712345678",
+  "senderLid":       null,
+  "chatPhone":       "254712345678",
+  "pushName":        "John",
+  "isGroup":         false,
+  "timestamp":       1718000000000,
+  "type":            "text",
+  "text":            "Hello!",
+  "quotedMessageId": null,
+  "mentions":        [],
+  "media":           null
+}
+```
+
+When WhatsApp identifies a person by a `lid` instead of a phone number, `senderPhone` and `chatPhone` carry the real phone number where it can be determined, and `senderLid` carries the lid. `type` is the real content type (`text`, `image`, `video`, `audio`, `document`, `sticker`, `location`, `contact`, `poll`, `reaction`, `protocol` and so on). Encryption housekeeping keys are never reported as the type.
+
+### `status.received` data
+
+```json
+{
+  "sender": "254712345678@s.whatsapp.net", "senderPhone": "254712345678", "senderLid": null,
+  "pushName": "John", "messageId": "3EB0...", "timestamp": 1718000000000,
+  "type": "image", "text": "caption", "media": { }
+}
+```
+
+When a status is deleted, `type` is `protocol` and `deletedMessageId` holds the id of the status that was deleted.
+
+### `message.status` data
+
+```json
+{ "chatId": "254712345678@s.whatsapp.net", "messageId": "ABCDEF123456", "status": "delivered" }
+```
 
 ---
 
-## API reference
+## 10. Data retention
+
+**The rule: nothing is kept longer than 25 hours, in memory or in the database, except settings and configuration and the declared exceptions below.**
+
+Three shorter rules sit inside it: a failed webhook delivery is kept at most 5 minutes, downloaded media is deleted after 7 minutes, and an idempotency key is remembered for 3 minutes.
+
+One registry (`src/retention.js`) declares the maximum age of every stored item. One sweep runs at startup and then every hour and enforces them. An item without a declared age, or a database table without a declared retention, is reported as an error in the log at startup. The sweep refuses to delete from configuration tables, by an explicit list of tables and columns that are never swept.
+
+The same list is available to the admin login at `GET /settings/retention` and in the dashboard, Settings, What is kept and for how long.
+
+| Item | Where | Kept for at most |
+|---|---|---|
+| Failed webhook deliveries waiting for a retry | Memory | 5 minutes |
+| Webhook delivery log (50 attempts, no content) | Memory | 25 hours |
+| Idempotency keys | Memory | 3 minutes |
+| Downloaded inbound media and its links | Disk | 7 minutes |
+| Recent messages, received statuses, activity list | Memory | 25 hours |
+| Ids of messages already handled | Memory | 25 hours |
+| Send counters for the daily and hourly limits | Memory and saved state | 24 hours |
+| Cold outreach records, group-only numbers, reply times, send results, disconnect times | Memory and saved state | 25 hours |
+| Numbers confirmed on WhatsApp | Memory | 25 hours (6 hours if not registered) |
+| Duplicate and bulk fingerprints | Memory | 1 minute and 1 hour |
+| Finished send summaries, queued sends | Memory | 25 hours, 30 minutes |
+| Automatic status schedule and actions | Memory and database (`gw_auto_status`, `gw_auto_actions`) | 25 hours |
+| Short caches and counters (groups list, privacy setting, device list, decrypted secret, rate limits, login attempts) | Memory | 1 minute to 25 hours |
+
+**Declared exceptions**
+
+| Item | Why it is kept |
+|---|---|
+| Connection configuration and settings (`gw_connections`, `gw_meta`, `gw_auth_state`, `gw_leases`) | Settings and configuration. `gw_auth_state` is the encrypted WhatsApp login, and deleting it would log the number out. |
+| Known senders list (inside `gw_safety_state`) | Saved so people who wrote to this number are not treated as strangers after a restart. Up to 5000 numbers per connection. No message time older than 25 hours is kept: older times are replaced by a plain "known" mark. |
+| Contacts, chats and phone number pairs | Address book data, not events. Memory only, never written to the database, limited by count and rebuilt from WhatsApp after a restart. |
+| Secrets registered for hiding in logs | Needed while the process runs. Never written anywhere. |
+
+---
+
+## 11. API reference
 
 ### Send
 
-Every send goes through the [safety engine](#ban-protection) and can answer `200`, `202`, `422` or `429`.
+Every send goes through the [safety engine](#8-ban-protection) and can answer `200`, `202`, `409`, `422` or `429`. All send routes accept an optional [`Idempotency-Key`](#sending-twice-by-accident).
 
 | Method | Endpoint | Body fields |
 |---|---|---|
 | POST | `/send/text` | `to`, `text`, `quotedMessageId?` |
 | POST | `/send/image` | `to`, `file` or `url`, `caption?`, `viewOnce?`, `quotedMessageId?` |
 | POST | `/send/video` | `to`, `file` or `url`, `caption?`, `viewOnce?`, `quotedMessageId?` |
-| POST | `/send/audio` | `to`, `file` or `url`, `ptt?`, `quotedMessageId?`. With `ptt=true` (voice note) the file must be Ogg Opus; anything else is refused with a clear error (the gateway does not convert audio). |
+| POST | `/send/audio` | `to`, `file` or `url`, `ptt?`, `quotedMessageId?`. With `ptt=true` (voice note) the file must be Ogg Opus. Anything else is refused with a clear error, because the gateway does not convert audio. |
 | POST | `/send/document` | `to`, `file` or `url`, `filename?`, `mimetype?`, `caption?`, `quotedMessageId?` |
 | POST | `/send/reaction` | `to`, `messageId`, `emoji` (empty string removes) |
 | POST | `/send/location` | `to`, `latitude`, `longitude`, `name?`, `address?` |
@@ -310,15 +582,13 @@ The in-memory store keeps contacts, chats, recent messages and received statuses
 | GET | `/status/privacy` | Whether read receipts are on |
 | POST | `/status/privacy/read-receipts` | Body `{ enabled }` |
 
-A status post is only delivered to the people it is addressed to. The gateway addresses it to the connection's known contacts and chats (recent chats first, at most 1000). If the connection does not know any contact yet, posting answers `409` instead of posting to nobody; wait a minute after connecting. Views, reactions and likes need WhatsApp's account-wide Read Receipts setting to be on. With it off the call succeeds but the response carries a `warning`, because WhatsApp then never shows the view to the owner.
+A status post is only delivered to the people it is addressed to. The gateway addresses it to the connection's known contacts and chats (recent chats first, at most 1000). If the connection does not know any contact yet, posting answers `409` instead of posting to nobody. Wait a minute after connecting. Views, reactions and likes need WhatsApp's account-wide Read Receipts setting to be on. With it off the call succeeds but the response carries a `warning`, because WhatsApp then never shows the view to the owner.
 
 Posts, views and interactions (likes, reactions and replies together) each have their own daily limit.
 
 ### Automatic status viewing and liking
 
 Off for every connection until you switch it on (dashboard: Connections, open a connection, Auto status tab). It views the statuses of your contacts some time after they post, and sometimes likes them, so it looks like a person casually watching.
-
-Settings, per connection, stored in the database:
 
 | Setting | Default | Range |
 |---|---|---|
@@ -333,17 +603,17 @@ Settings, per connection, stored in the database:
 Hard ceilings in `src/safety/constants.js` (`AUTO_STATUS`), which no setting can raise: like chance 40 percent, no view earlier than 10 minutes after the post, 300 automatic views and 30 automatic likes per 24 hours, 40 views per hour. The safety engine's own status limits still apply on top.
 
 How it behaves:
+
 - Each status is viewed at its own random time between 10 minutes and the longest delay after it was posted.
-- One status at a time, one view call each, with a random 30 to 180 second gap between any two views. The same person's statuses go in posted order; the order across people is shuffled.
+- One status at a time, one view call each, with a random 30 to 180 second gap between any two views. The same person's statuses go in posted order. The order across people is shuffled.
 - A deleted status is never viewed. Its pending view and like are cancelled when the deletion arrives, and it is checked again right before the view is sent. Statuses older than 23 hours, your own statuses, ignored numbers and non-post messages are skipped.
-- Outside the active hours nothing is viewed or liked; items move to a random time shortly after the next window opens.
+- Outside the active hours nothing is viewed or liked. Items move to a random time shortly after the next window opens.
 - After downtime, a pause, a reconnect or a restart, overdue items get new random times in a spread, never a burst.
-- Status viewing starts as soon as the number is connected and the feature is switched on. There is no waiting period.
 - Every view and like goes through the safety engine at the lowest priority, behind replies and manual actions. If the engine slows down or pauses the connection, the feature waits.
 - Read receipts are never changed. While they are off on the account, views and likes would not be visible to the other person (turning them on also turns on blue ticks in chats), so the feature stays inactive and the summary and dashboard say why.
 - A like only follows a successful automatic view, is rolled once per viewed status, is sent 20 to 120 seconds after the view, only while still within the active hours, and at most one per person per 24 hours.
 - Failed views are retried 3 times with growing delays (about 1, 5 and 20 minutes), then marked failed, without holding up the others.
-- The schedule is stored in the table `gw_auto_status` for 25 hours at most (counted from when the status was posted; a purge runs every 10 minutes), survives restarts and redeploys, and only the instance that holds the connection's lease runs it.
+- The schedule is stored in the table `gw_auto_status` for 25 hours at most (counted from when the status was posted), survives restarts and redeploys, and only the instance that holds the connection's lease runs it.
 
 | Method | Endpoint | Notes |
 |---|---|---|
@@ -352,9 +622,7 @@ How it behaves:
 | GET | `/autostatus/summary` | `active`, `reason` (`off`, `read_receipts_off`, `paused`, `not_connected`, `outside_hours`), `today` (views, likes, skipped, failed), `pending`, `nextActionAt`, `readReceipts` |
 | GET | `/autostatus/recent` | Recent automatic actions, newest first (`?limit=50`, at most 200) |
 
-These routes use the same authentication as the others (the connection key, or the dashboard login under `/sessions/:name/autostatus/...`). Automatic actions also appear in `/activity`.
-
-### Connection
+### Connection and delivery log
 
 | Method | Endpoint | Notes |
 |---|---|---|
@@ -362,14 +630,16 @@ These routes use the same authentication as the others (the connection key, or t
 | GET | `/session` | Info for the connection the key belongs to |
 | POST | `/session/logout` | Unlinks the connection from WhatsApp. Link it again from the dashboard. |
 | POST | `/session/reconnect` | Reconnects a connection that stopped on purpose (for example replaced by another session) |
+| GET | `/deliveries` | `?limit=50`. The last webhook delivery attempts, newest first. Memory only, 25 hours at most, never message content. |
 
 ### Global settings (dashboard login only)
 
 | Method | Endpoint | Notes |
 |---|---|---|
 | GET | `/settings` | Current values, allowed ranges, the fixed media retention (7 minutes) and the notices the dashboard shows |
-| GET | `/settings/safety-limits` | The built-in safety limits (the same content as `/safety/limits`, without needing a connection). Used by the Safety guide. |
 | PUT | `/settings` | Body `{ maxConnections?, maxMediaMb?, webhookRetries? }`. Values outside the ranges are refused. |
+| GET | `/settings/retention` | Read-only inventory of everything stored: where it lives, its maximum age, and whether it is a declared exception |
+| GET | `/settings/safety-limits` | The built-in safety limits (the same content as `/safety/limits`, without needing a connection). Used by the Safety guide. |
 
 ### Managing connections (dashboard login only)
 
@@ -377,7 +647,7 @@ These routes use the same authentication as the others (the connection key, or t
 |---|---|---|
 | GET | `/sessions` | List connections |
 | POST | `/sessions` | Create. Body `{ name, webhookUrl?, settings? }`. Returns the API key and signing secret once. |
-| PUT | `/sessions/:name` | Body `{ webhookUrl?, settings?: { events?, downloadMedia?, maxMediaMb?, limitScale? } }` |
+| PUT | `/sessions/:name` | Body `{ webhookUrl?, settings?: { events?, downloadMedia?, maxMediaMb?, limitScale?, webhookRetryMinutes? } }` |
 | POST | `/sessions/:name/rotate-key` | New API key, shown once |
 | POST | `/sessions/:name/rotate-secret` | New webhook signing secret, shown once |
 | POST | `/sessions/:name/webhook-test` | Sends one signed test event to the saved webhook URL now. Returns `{ ok, status?, ms, error? }`. |
@@ -386,139 +656,9 @@ These routes use the same authentication as the others (the connection key, or t
 
 ---
 
-## Webhooks
+## 12. n8n examples
 
-Every event is sent to the connection's own webhook URL:
-
-```json
-{
-  "event": "message.received",
-  "connectionId": "0b9c5a52-6f0e-4d52-9c33-0e6a3d7a1f10",
-  "connectionName": "main",
-  "timestamp": 1718000000000,
-  "data": { }
-}
-```
-
-### Delivery
-
-Delivery never blocks message handling. Each connection has its own small queue (at most 500 waiting events; the oldest are dropped beyond that). Several deliveries run at once, so events can arrive slightly out of order; use `timestamp` and `X-ADVIX-Delivery` if order or duplicates matter. A failed delivery is retried up to 3 times with exponential backoff and random jitter, without holding up other events. After repeated failures a circuit breaker stops contacting a dead receiver for a while (30 seconds, doubling up to 10 minutes) and then probes it with a single request. Redirects are not followed, so use the final URL.
-
-Webhook URLs must be `https://` when `BASE_URL` is https, and must not point to a private, loopback, link-local or cloud-metadata address. This is checked when the URL is saved and again on every delivery. `media.url` is a signed link that stops working after 7 minutes. The file itself is deleted after 7 minutes, and an expired or deleted link answers `410` with the error `File expired and deleted. Media is kept for 7 minutes after it is received.`.
-
-### Verifying the signature
-
-Each request carries these headers. No API key is ever sent.
-
-| Header | Value |
-|---|---|
-| `X-ADVIX-Signature` | `sha256=` followed by the hex HMAC SHA-256 |
-| `X-ADVIX-Timestamp` | Unix time in seconds when this attempt was sent |
-| `X-ADVIX-Event` | The event name |
-| `X-ADVIX-Delivery` | Unique id, the same across retries (use it to de-duplicate) |
-
-The HMAC key is the connection's webhook signing secret and the signed text is `<timestamp>.<raw request body>`. Reject the request if the signature does not match or the timestamp is more than about 5 minutes old.
-
-**Verifying in n8n.** Set the Webhook node's Options, "Raw Body" to on, so the exact bytes are available as binary data. Then add a Code node right after the Webhook node (Run Once for All Items) with the secret stored in a credential or variable instead of the code:
-
-```js
-const crypto = require('crypto');                     // allow with NODE_FUNCTION_ALLOW_BUILTIN=crypto on self-hosted n8n
-const SECRET = $env.ADVIX_WEBHOOK_SECRET;             // or paste the secret here for a quick test
-const item = $input.first();
-
-const headers = item.json.headers;
-const ts = headers['x-advix-timestamp'];
-const sig = headers['x-advix-signature'] || '';
-const raw = Buffer.from(item.binary.data.data, 'base64').toString('utf8');   // the raw body
-
-const expected = 'sha256=' + crypto.createHmac('sha256', SECRET).update(`${ts}.${raw}`).digest('hex');
-const a = Buffer.from(expected), b = Buffer.from(sig);
-const fresh = Math.abs(Date.now() / 1000 - Number(ts)) <= 300;
-const valid = fresh && a.length === b.length && crypto.timingSafeEqual(a, b);
-
-if (!valid) throw new Error('Invalid ADVIX signature');
-return [{ json: JSON.parse(raw) }];
-```
-
-Anything after the Code node only runs for authentic requests. Plain Node:
-
-```js
-function verify(rawBody, headers, secret) {
-  const ts = headers['x-advix-timestamp'];
-  if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;
-  const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex');
-  const a = Buffer.from(expected), b = Buffer.from(headers['x-advix-signature'] || '');
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-```
-
-### Events
-
-| Event | Trigger |
-|---|---|
-| `message.received` | New inbound message, including messages that arrived while the service was reconnecting |
-| `message.status` | Delivery ack changed: `sent`, `delivered`, `read`, `played` |
-| `message.reaction` | Reaction added or removed |
-| `message.deleted` | Message deleted |
-| `message.edited` | Message edited |
-| `status.received` | Someone posted or deleted a status |
-| `status.auto_viewed` | The automatic feature viewed a status. Data: `statusKey`, `messageId`, `poster`, `posterPhone`, `postedAt`, `viewedAt`, `likeScheduled` (on by default) |
-| `status.auto_liked` | The automatic feature liked a status it had viewed. Data: `statusKey`, `messageId`, `poster`, `posterPhone`, `postedAt`, `viewedAt`, `likedAt` (on by default) |
-| `group.participants.update` | Member added, removed, promoted or demoted |
-| `group.updated` | Group name, description or settings changed |
-| `call.received` | Incoming voice or video call |
-| `contact.updated` | Contact name or pushname changed (off by default) |
-| `presence.update` | Online, typing or offline presence (off by default) |
-| `send.completed`, `send.failed` | A queued send finished or failed (always delivered) |
-| `connection.paused`, `connection.resumed` | Protected pause started or ended (always delivered) |
-
-### `message.received` data
-
-```json
-{
-  "chatId":          "254712345678@s.whatsapp.net",
-  "messageId":       "ABCDEF123456",
-  "fromMe":          false,
-  "sender":          "254712345678@s.whatsapp.net",
-  "senderPhone":     "254712345678",
-  "senderLid":       null,
-  "chatPhone":       "254712345678",
-  "pushName":        "John",
-  "isGroup":         false,
-  "timestamp":       1718000000000,
-  "type":            "text",
-  "text":            "Hello!",
-  "quotedMessageId": null,
-  "mentions":        [],
-  "media":           null
-}
-```
-
-When WhatsApp identifies a person by a `lid` instead of a phone number, `senderPhone` and `chatPhone` carry the real phone number where it can be determined, and `senderLid` carries the lid. `type` is the real content type (`text`, `image`, `video`, `audio`, `document`, `sticker`, `location`, `contact`, `poll`, `reaction`, `protocol` and so on); encryption housekeeping keys are never reported as the type.
-
-### `status.received` data
-
-```json
-{
-  "sender": "254712345678@s.whatsapp.net", "senderPhone": "254712345678", "senderLid": null,
-  "pushName": "John", "messageId": "3EB0...", "timestamp": 1718000000000,
-  "type": "image", "text": "caption", "media": { }
-}
-```
-
-When a status is deleted, `type` is `protocol` and `deletedMessageId` holds the id of the status that was deleted.
-
-### `message.status` data
-
-```json
-{ "chatId": "254712345678@s.whatsapp.net", "messageId": "ABCDEF123456", "status": "delivered" }
-```
-
----
-
-## n8n examples
-
-Auto-reply when someone texts "invoice":
+**Auto-reply when someone texts "invoice":**
 
 ```text
 Webhook Trigger (ADVIX-MD posts here)
@@ -526,20 +666,25 @@ Webhook Trigger (ADVIX-MD posts here)
     HTTP Request
       POST  https://your-service.onrender.com/send/text
       Header:  X-API-Key: <that connection's key>
+      Header:  Idempotency-Key: {{ $json.data.messageId }}
       Body:    { "to": "{{ $json.data.chatId }}", "text": "Hi! Your invoice is ready." }
 ```
 
-Send a PDF: `POST /send/document` with `{ "to": "254712345678", "url": "https://yoursite.com/invoice-001.pdf", "filename": "Invoice-001.pdf", "mimetype": "application/pdf" }`.
+Using the incoming message id as the idempotency key means a retried workflow run never sends the reply twice.
 
-Voice note: `POST /send/audio` as multipart with `file`, `to` and `ptt=true`. The file must be Ogg Opus (`.ogg`). WhatsApp accepts any other format and returns a message id, but the phone never shows it, so the gateway refuses it (it does not convert audio). Convert before sending, for example: `ffmpeg -i in.mp3 -c:a libopus -b:a 32k -ar 48000 -ac 1 out.ogg`.
+**Send a PDF:** `POST /send/document` with `{ "to": "254712345678", "url": "https://yoursite.com/invoice-001.pdf", "filename": "Invoice-001.pdf", "mimetype": "application/pdf" }`.
 
-Track delivery: trigger on `message.status` and switch on `data.status` (`delivered`, `read`, `played`).
+**Voice note:** `POST /send/audio` as multipart with `file`, `to` and `ptt=true`. The file must be Ogg Opus (`.ogg`). WhatsApp accepts any other format and returns a message id, but the phone never shows it, so the gateway refuses it. Convert before sending, for example: `ffmpeg -i in.mp3 -c:a libopus -b:a 32k -ar 48000 -ac 1 out.ogg`.
 
-Handle a queued send: if the response has `queued: true`, wait for the `send.completed` or `send.failed` webhook event carrying the same `queueId`.
+**Track delivery:** trigger on `message.status` and switch on `data.status` (`delivered`, `read`, `played`).
+
+**Handle a queued send:** if the response has `queued: true`, wait for the `send.completed` or `send.failed` webhook event carrying the same `queueId`.
+
+**Handle a delayed event:** if the body has `delayed: true`, the event was held back by a retry. `ageSeconds` says by how long.
 
 ---
 
-## Phone number format
+## 13. Phone number format
 
 Every `to` and `phone` field wants country code plus number, digits only, no `+`, no leading `0`. A full JID also works.
 
@@ -560,15 +705,22 @@ Take the number as you would save it with a country code, then delete the `+`. A
 
 ---
 
+## 14. What changed by version
+
+| Version | Changes | Database |
+|---|---|---|
+| **1.5.0** | Webhook delivery rules (404 and 410 drop at once, retry window of 0 to 5 minutes, oldest first replay with `delayed` and `ageSeconds`, delivery log at `GET /deliveries`). Central retention registry with an hourly sweep and `GET /settings/retention`. Cold outreach replaces first contact (saved contacts and chats are not cold, no second message until a reply, tighter cap for group-only numbers, `GET /safety/classify/:jid`). Idempotency keys on send routes. | None. New settings key `webhookRetryMinutes` inside the existing `settings` column. |
+| 1.4.1 | Voice notes: the gateway checks for Ogg Opus and sets the right mimetype, and refuses other voice note formats with a clear error. | None. |
+| 1.4.0 | Phone first dashboard for chats, contacts, groups and status with the safety result shown on every action. | None. |
+| 1.3.0 | Global settings stored in the database, the dashboard design system, safety guide. | None. Uses `gw_meta`. |
+| 1.2.2 | Daily limits for automatic status actions survive restarts. | Table `gw_auto_actions`. |
+| 1.2.1 | Automatic status viewing and liking (off by default). | Table `gw_auto_status`, column `auto_status` on `gw_connections`. |
+| 1.2.0 | Ban protection: per-connection safety engine, warm-up limits, pacing and queue. A more reliable webhook queue, fixes for status handling and offline messages. | Table `gw_safety_state`. |
+
+---
+
 ## Design principles
 
-Simple (many numbers, one gateway, no bloat). Disk-free (nothing important lives on disk). Link-durable (encrypted Postgres storage so links survive redeploys). Careful (limits that protect the number without making automation impractical). Free-tier friendly (Render, Aiven, Supabase).
+Simple (many numbers, one gateway, no bloat). Disk-free (nothing important lives on disk). Link-durable (encrypted Postgres storage so links survive redeploys). Careful (limits that protect the number without making automation impractical). Lightweight (the gateway sends and receives, it does not convert media). Free-tier friendly (Render, Aiven, Supabase).
 
 Open a GitHub issue or discussion for questions and ideas.
-
-
-## Data retention
-
-- WhatsApp events (messages, statuses, activity, the auto status schedule and its action ledger) are never kept longer than 25 hours, in memory or in the database.
-- Downloaded media is deleted 7 minutes after it is received.
-- Only connections, settings and the known-sender list are persistent.

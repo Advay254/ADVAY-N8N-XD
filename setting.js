@@ -81,7 +81,7 @@ const setting = {
   DEFAULT_MAX_MEDIA_MB: 20,     // default for each connection's "maximum file size" setting
   HARD_MAX_MEDIA_MB:    50,     // ceiling the per-connection setting can never exceed
   MEDIA_LINK_TTL_SEC:   7 * 60, // signed inbound-media links expire after this, and the file is deleted at the same moment
-  WEBHOOK_RETRIES:      3,      // delivery attempts per event
+  WEBHOOK_RETRIES:      10,     // most delivery attempts per event; the retry window (5 minutes at most) ends them sooner
   WEBHOOK_TIMEOUT_MS:   10_000,
   WEBHOOK_QUEUE_MAX:    500,    // per connection; oldest events are dropped beyond this
   HANDSHAKE_SETTLE_MS:  3000,   // wait after opening a fresh socket before asking for a pairing code

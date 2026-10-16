@@ -114,11 +114,16 @@ function buildApp() {
     ['status',  statusRouter],
     ['safety',  safetyRouter],
     ['activity', safetyRouter.activityRouter],
+    ['deliveries', require('./src/routes/deliveries')],
     ['autostatus', autoStatusRouter],
   ];
+  // Send routes accept an Idempotency-Key (duplicate send protection, implemented once).
+  const idempotent = require('./src/idempotency').middleware;
+  const SENDING = new Set(['send', 'status']);
   for (const [name, router] of scoped) {
-    app.use(`/${name}`,                connectionAuth, apiRateLimit, router);
-    app.use(`/sessions/:name/${name}`, connectionAuth, apiRateLimit, router);
+    const gate = SENDING.has(name) ? [connectionAuth, apiRateLimit, idempotent] : [connectionAuth, apiRateLimit];
+    app.use(`/${name}`,                ...gate, router);
+    app.use(`/sessions/:name/${name}`, ...gate, router);
   }
   // pair.js authenticates inside each route.
   app.use('/pair',                pairRouter);
@@ -157,6 +162,7 @@ server.headersTimeout   = 125_000;
 // ── 3 and 4. Database in the background, then the supervisor ────────
 db.events.once('ready', () => startSupervisor());
 db.start();
+require('./src/retention').start();   // hourly retention sweep, also once now
 
 // ── Graceful shutdown ───────────────────────────────────────────────
 let shuttingDown = false;
