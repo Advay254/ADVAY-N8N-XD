@@ -1,6 +1,9 @@
 // Webhook and keys tab.
 
-import { el, button, card, textField, switchRow, banner, keyReveal, openModal, confirmDialog, withBusy, mount, toast } from '../shared/ui.js';
+import {
+  el, button, card, textField, switchRow, banner, keyReveal, openModal, confirmDialog, withBusy, mount, toast,
+  dataTable, emptyState, errorState, skeletonLines, badge, fmtDateTime,
+} from '../shared/ui.js';
 import { api, conn, errorMessage } from './api.js';
 import { validateWebhook } from './addConnection.js';
 
@@ -46,6 +49,9 @@ export async function renderWebhookTab(ctx) {
   const media = switchRow({ title: 'Download media', help: 'Save incoming photos, videos and files and include a link in the webhook. Links last 7 minutes, then the file is deleted.', checked: !!row.settings.downloadMedia });
   const ceiling = meta.limits.maxMediaMbCeiling;
   const maxMb = textField({ label: 'Largest media file (MB)', type: 'number', inputmode: 'numeric', value: row.settings.maxMediaMb, min: 1, max: ceiling, help: `From 1 to ${ceiling} MB. ${ceiling} MB is the most the server allows.` });
+  const retryMax = meta.limits.webhookRetryMinutesMax;
+  const retryMin = textField({ label: 'Keep retrying a failed delivery for (minutes)', type: 'number', inputmode: 'numeric', value: row.settings.webhookRetryMinutes, min: 0, max: retryMax,
+    help: `From 0 to ${retryMax}. If your receiver does not answer, events are retried for this long and then deleted. They are never delivered later. 0 means no retries.` });
   const saveErr = el('div');
   const save = button('Save changes', { kind: 'primary' });
   save.addEventListener('click', () => withBusy(save, async () => {
@@ -53,12 +59,14 @@ export async function renderWebhookTab(ctx) {
     const ue = validateWebhook(url.input.value);
     const n = Number(maxMb.input.value);
     const me = Number.isInteger(n) && n >= 1 && n <= ceiling ? '' : `Enter a whole number from 1 to ${ceiling}.`;
-    url.setError(ue); maxMb.setError(me);
-    if (ue || me) return;
+    const r = Number(retryMin.input.value);
+    const re = retryMin.input.value !== '' && Number.isInteger(r) && r >= 0 && r <= retryMax ? '' : `Enter a whole number from 0 to ${retryMax}.`;
+    url.setError(ue); maxMb.setError(me); retryMin.setError(re);
+    if (ue || me || re) return;
     try {
       await api.put(conn(name), {
         webhookUrl: url.input.value.trim(),
-        settings: { events: meta.eventTypes.filter((ev) => toggles.get(ev).checked), downloadMedia: media.input.checked, maxMediaMb: n },
+        settings: { events: meta.eventTypes.filter((ev) => toggles.get(ev).checked), downloadMedia: media.input.checked, maxMediaMb: n, webhookRetryMinutes: r },
       });
       toast('Webhook settings saved.');
     } catch (e) { mount(saveErr, banner('danger', 'Not saved', errorMessage(e))); }
@@ -69,7 +77,7 @@ export async function renderWebhookTab(ctx) {
     body: el('div', { class: 'stack' }, url.field,
       el('div', null, el('h3', { class: 'label', text: 'Events to send' }), eventsList),
       el('div', null, media.row),
-      maxMb.field, saveErr, el('div', { class: 'cluster' }, save)),
+      maxMb.field, retryMin.field, saveErr, el('div', { class: 'cluster' }, save)),
   }));
 
   // ----- Test webhook -----
@@ -89,6 +97,34 @@ export async function renderWebhookTab(ctx) {
     title: 'Test webhook', sub: 'Sends one signed test event right now to the saved address. Save changes first if you edited the URL.',
     body: el('div', { class: 'stack' }, el('div', { class: 'cluster' }, test), testOut),
   }));
+
+  // ----- Recent deliveries -----
+  const outcomeBadge = (o) => badge(o === 'delivered' ? 'Delivered' : o === 'will retry' ? 'Will retry' : o === 'expired' ? 'Deleted, too old' : 'Dropped',
+    o === 'delivered' ? 'success' : o === 'will retry' ? 'warning' : 'danger');
+  const deliveriesZone = el('div');
+  async function loadDeliveries() {
+    mount(deliveriesZone, skeletonLines(4));
+    try {
+      const d = await api.get(conn(name, '/deliveries'));
+      if (!d.deliveries.length) {
+        mount(deliveriesZone, emptyState({ iconName: 'send', title: 'No deliveries yet', text: 'Attempts to reach your webhook show up here.' }));
+        return;
+      }
+      mount(deliveriesZone, dataTable([
+        { key: 'at', label: 'Time', render: (e) => fmtDateTime(e.at) },
+        { key: 'event', label: 'Event', render: (e) => e.event },
+        { key: 'outcome', label: 'Result', render: (e) => outcomeBadge(e.outcome) },
+        { key: 'detail', label: 'Detail', render: (e) => [e.status ? `Status ${e.status}` : (e.error ? `Error ${e.error}` : ''), e.reason || '', `Attempt ${e.attempt}`].filter(Boolean).join(', ') },
+      ], d.deliveries));
+    } catch (e) { mount(deliveriesZone, errorState(errorMessage(e), loadDeliveries)); }
+  }
+  const refresh = button('Refresh', { kind: 'secondary', icon: 'refresh' });
+  refresh.addEventListener('click', () => withBusy(refresh, loadDeliveries));
+  root.append(card({
+    title: 'Recent deliveries', sub: 'The last 50 attempts, kept in memory for at most 25 hours. Message content is never stored here.',
+    body: el('div', { class: 'stack' }, deliveriesZone, el('div', { class: 'cluster' }, refresh)),
+  }));
+  loadDeliveries();
 
   // ----- Keys -----
   async function rotate(kind) {

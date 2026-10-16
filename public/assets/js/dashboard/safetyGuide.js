@@ -23,17 +23,18 @@ function body(c) {
       dataTable([
         { key: 'days', label: 'Age of the link', render: days },
         { key: 'm', label: 'Messages per day', render: (w) => w.messagesPerDay },
-        { key: 'f', label: 'New people per day', render: (w) => w.firstContactPerDay },
+        { key: 'f', label: 'Cold outreach per day', render: (w) => w.coldOutreachPerDay || w.firstContactPerDay },
       ], c.warmupSchedule),
       el('p', { class: 'fine-print', text: c.earlierAgesScale })) }),
 
-    card({ title: 'First contact: the riskiest thing a number does', body: el('div', { class: 'stack' },
-      el('p', { text: 'A first contact is a message to someone who has never written to this number. It is the most common reason for reports and restrictions, so it has its own, lower limit and the slowest pace. Replying to someone who messaged you in the last ' + c.replyWindowHours + ' hours is treated as a reply and is faster.' }),
+    card({ title: 'Cold outreach: the riskiest thing a number does', body: el('div', { class: 'stack' },
+      el('p', { text: 'Cold outreach is a message that starts a conversation with a number that is not a saved contact, has no chat on the phone and has not messaged this connection. It is the most common reason for reports and restrictions, so it has its own, lower limit and the slowest pace. Replying to someone who wrote first is never cold outreach, however new their number is, and is faster.' }),
+      el('p', { text: 'No reply, no second cold message: after a cold message to a number, further messages to it are refused until that number replies. The record is kept for 25 hours, then the number counts as cold again and uses the daily cap. Numbers seen only through a shared group get a tighter cap: half of the daily cold outreach cap, rounded up, never below 2.' }),
       kvList([
-        ['New people per day, at full age', String(ce.firstContactPerDay)],
-        ['Same message to many new people', `Stopped after ${c.bulkRule.distinctNewRecipients} different new people within ${c.bulkRule.windowMinutes} minutes`],
+        ['Cold outreach per day, at full age', String(ce.coldOutreachPerDay || ce.firstContactPerDay)],
+        ['Same message to many cold numbers', `Stopped after ${c.bulkRule.distinctNewRecipients} different cold numbers within ${c.bulkRule.windowMinutes} minutes`],
         ['Exact same message to the same person', `Refused for ${c.duplicateWindowSeconds} seconds`],
-        ['Number checks', `${ce.numberChecksPerHour} per hour, and results are remembered for ${c.numberExistsCacheDays} days`],
+        ['Number checks', `${ce.numberChecksPerHour} per hour, and results are remembered for up to ${c.numberExistsCacheHours || 25} hours`],
       ])) }),
 
     card({ title: 'Human-like timing', sub: 'Messages are spaced and preceded by a typing indicator, never sent in a burst.', body: el('div', { class: 'stack' },

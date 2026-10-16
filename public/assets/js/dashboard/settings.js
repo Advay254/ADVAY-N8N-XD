@@ -1,13 +1,45 @@
 // Settings: global values stored in the database.
 
-import { el, button, card, pageHeader, textField, banner, kvList, withBusy, mount, toast } from '../shared/ui.js';
+import {
+  el, button, card, pageHeader, textField, banner, kvList, withBusy, mount, toast,
+  dataTable, errorState, skeletonLines, fmtDateTime,
+} from '../shared/ui.js';
 import { api, errorMessage } from './api.js';
 
 const FIELDS = [
   { key: 'maxConnections', label: 'Maximum connections', help: 'How many WhatsApp numbers this gateway may hold at once. Lowering it does not remove existing connections.' },
   { key: 'maxMediaMb', label: 'Maximum media file size (MB)', help: 'The largest file any connection may accept. A connection can choose a lower size for itself.' },
-  { key: 'webhookRetries', label: 'Webhook retry count', help: 'How many times a failed webhook delivery is attempted, with growing delays, before it is dropped.' },
+  { key: 'webhookRetries', label: 'Webhook retry count', help: 'The most times a failed webhook delivery is attempted. Each connection also has a retry window of 5 minutes at most, after which the event is deleted, so fewer attempts may happen.' },
 ];
+
+const WHERE = { memory: 'Memory', database: 'Database', disk: 'Disk' };
+
+// What is kept and for how long: read-only, from the server's retention registry.
+function retentionCard() {
+  const zone = el('div', { class: 'stack' });
+  async function load() {
+    mount(zone, skeletonLines(5));
+    try {
+      const r = await api.get('/settings/retention');
+      const timed = r.items.filter((i) => !i.exception);
+      const exceptions = r.items.filter((i) => i.exception);
+      mount(zone,
+        el('p', { class: 'help', text: r.rule }),
+        dataTable([
+          { key: 'label', label: 'Item', render: (i) => i.label },
+          { key: 'where', label: 'Where', render: (i) => WHERE[i.where] || i.where },
+          { key: 'age', label: 'Kept for at most', render: (i) => i.maxAge },
+        ], timed),
+        el('h3', { class: 'label', text: 'Declared exceptions' }),
+        kvList(exceptions.map((i) => [i.label, i.reason])),
+        el('p', { class: 'fine-print', text: r.sweep.lastRunAt
+          ? `A sweep enforces these every ${r.sweep.everyMinutes} minutes. The last one ran at ${fmtDateTime(r.sweep.lastRunAt)}.`
+          : `A sweep enforces these every ${r.sweep.everyMinutes} minutes.` }));
+    } catch (e) { mount(zone, errorState(errorMessage(e), load)); }
+  }
+  load();
+  return card({ title: 'What is kept and for how long', sub: 'Read-only. Every stored item has a maximum age.', body: zone });
+}
 
 export async function renderSettings() {
   const d = await api.get('/settings');
@@ -52,6 +84,7 @@ export async function renderSettings() {
     pageHeader({ title: 'Settings', sub: 'Global settings. They apply to every connection and are stored in the database.' }),
     zone,
     card({ title: 'Limits', body: el('div', { class: 'stack' }, fieldNodes, saveErr, el('div', { class: 'cluster' }, save)) }),
+    retentionCard(),
     card({ title: 'Fixed values', sub: 'These are set by the gateway and cannot be changed here.',
       body: el('div', { class: 'stack' }, keep, el('p', { class: 'help', text: 'Media links stop working after the same 7 minutes and answer with a file expired and deleted message. Keeping files longer would only fill the server with files that are never used.' })) }));
   return { node: root, title: 'Settings' };

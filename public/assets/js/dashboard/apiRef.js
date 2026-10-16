@@ -80,7 +80,9 @@ const GROUPS = [
     ['POST', '/session/logout', 'Unlink the number.', [], null],
     ['GET', '/safety', 'Today\'s usage against the limits, warm-up stage and health.', [], null],
     ['GET', '/safety/limits', 'The real limits that are built in.', [], null],
+    ['GET', '/safety/classify/NUMBER', 'How the engine sees a number: cold_outreach, reply or known.', [], null, 'Cold outreach means a number that is not a saved contact, has no chat on the phone and has not messaged this connection.'],
     ['GET', '/safety/queue/QUEUE_ID', 'State of a queued action.', [], null],
+    ['GET', '/deliveries', 'The last 50 webhook delivery attempts, newest first.', [['limit', 'number, optional', 'Up to 50.']], null, 'Memory only, kept at most 25 hours. Shows event type, outcome, status and attempt number, never message content.'],
     ['GET', '/activity', 'Recent events, newest first.', [['limit', 'number, optional', 'Up to 300.']], null],
     ['GET', '/autostatus/settings', 'Auto status settings.', [], null],
     ['PUT', '/autostatus/settings', 'Change auto status settings.', [['autoView', 'true or false', 'More fields are listed by GET /autostatus/settings.']], { autoView: true }],
@@ -195,13 +197,19 @@ export async function renderApiRef() {
       el('li', { text: '200: the action was carried out. For a send, the answer includes the message id.' }),
       el('li', { text: '202: the action is queued. The answer has queueId, a reason and estimatedWaitSeconds. It will go out when the limits allow, and a send.completed or send.failed webhook event reports the outcome. Do not send it again.' }),
       el('li', { text: '429: refused for now, for example a daily limit or a protected pause. The answer names the rule and has retryAfterSeconds, and the Retry-After header carries the same number of seconds. Wait that long before trying again.' }),
-      el('li', { text: '422: the number is not on WhatsApp, so nothing was sent.' }),
+      el('li', { text: '409: awaiting_reply. You already sent a cold message to this number and it has not replied, so a second one is refused until it does.' }),
+      el('li', { text: '422: the number is not on WhatsApp, so nothing was sent. The same key with a different request also answers 422 (see below).' }),
       el('li', { text: '410 on a file link: the file was deleted. Media files live for 7 minutes.' }))) });
+
+  const idem = card({ title: 'Sending twice by accident', body: el('div', { class: 'prose' },
+    el('p', { text: 'Send routes accept an optional Idempotency-Key header, or an idempotencyKey field in the JSON body, up to 128 characters. If the same key arrives for the same connection within 3 minutes, nothing is sent again: the original answer comes back with duplicate set to true, and a 202 answer repeats the same queueId. If the first request is still running, the second waits and gets the same result.' }),
+    el('p', { text: 'The same key with a different request answers 422. Only successful answers are remembered, and keys are kept in memory for exactly 3 minutes. For file uploads, send the key as a header.' })) });
 
   const hooks = card({ title: 'Webhook events', sub: 'Events are sent to the address set on the connection, signed with its signing secret.', body: el('div', { class: 'stack' },
     el('div', { class: 'cluster' }, events.concat(['send.completed', 'send.failed', 'webhook.test']).map((e) => el('span', { class: 'chip', text: e }))),
     el('p', { class: 'fine-print', text: 'Which events a connection receives is chosen on its Webhook and keys tab. send.completed and send.failed report the outcome of queued actions.' }),
     codeBlock(PAYLOAD, 'Payload shape (the data field changes with the event)'),
+    el('p', { class: 'fine-print', text: 'A failed delivery is retried after about 5 seconds, 20 seconds, 60 seconds and then every 2 minutes, but only while the event is younger than the connection\'s retry window (0 to 5 minutes, default 5). After that it is deleted and never sent later. A 404 or 410 answer drops the event at once, and other 4xx answers except 408 and 429 are not retried. Events that were held back carry delayed: true and ageSeconds next to timestamp, and are replayed oldest first, 1 to 3 seconds apart.' }),
     el('p', { class: 'fine-print', text: 'Headers on every delivery: X-ADVIX-Event, X-ADVIX-Delivery, X-ADVIX-Timestamp (seconds) and X-ADVIX-Signature.' })) });
 
   const sig = card({ title: 'Verify the signature', body: el('div', { class: 'stack' },
@@ -210,7 +218,7 @@ export async function renderApiRef() {
       el('p', { text: 'Compute it on the raw body, not on parsed JSON, compare in constant time, and reject old timestamps. The example works in an n8n Code node.' })),
     codeBlock(VERIFY, 'n8n Code node')) });
 
-  const top = el('div', { class: 'stack-lg' }, intro, replies, hooks, sig,
+  const top = el('div', { class: 'stack-lg' }, intro, replies, idem, hooks, sig,
     el('div', { class: 'stack' }, el('h2', { class: 'card-title', text: 'Endpoints' }), s.node, list, none));
   return { node: el('div', null, head, top), title: 'API reference' };
 }
