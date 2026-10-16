@@ -17,6 +17,7 @@ const db      = require('./pool');
 const appCrypto = require('../crypto');
 const setting = require('../../setting');
 const log     = require('../log');
+const C       = require('../safety/constants');
 
 const autoSettings = require('../autostatus/settings');
 
@@ -54,8 +55,18 @@ function defaultSettings() {
     downloadMedia: true,
     maxMediaMb: setting.DEFAULT_MAX_MEDIA_MB,
     limitScale: 1,
+    webhookRetryMinutes: 5,
     autoEventsSeen: true,
   };
+}
+
+// How long a failed webhook delivery may be retried, in minutes. 0 means no
+// retries. Never above the fixed ceiling.
+function clampRetryMinutes(n) {
+  const v = Math.floor(Number(n));
+  const max = C.WEBHOOK.retryCeilingMs / 60_000;
+  if (!Number.isFinite(v)) return max;
+  return Math.min(max, Math.max(0, v));
 }
 
 // Ban protection limits can only be LOWERED per connection: 1 keeps the
@@ -79,6 +90,7 @@ function normalizeSettings(raw, base) {
     events: start.events.slice(), downloadMedia: start.downloadMedia,
     maxMediaMb: clampMediaMb(start.maxMediaMb || setting.DEFAULT_MAX_MEDIA_MB),
     limitScale: clampLimitScale(start.limitScale),
+    webhookRetryMinutes: start.webhookRetryMinutes === undefined ? 5 : clampRetryMinutes(start.webhookRetryMinutes),
     autoEventsSeen: start.autoEventsSeen === true,
   };
   if (raw && typeof raw === 'object') {
@@ -90,6 +102,7 @@ function normalizeSettings(raw, base) {
     const mb = Number(raw.maxMediaMb);
     if (raw.maxMediaMb !== undefined && Number.isFinite(mb)) out.maxMediaMb = clampMediaMb(mb);
     if (raw.limitScale !== undefined) out.limitScale = clampLimitScale(raw.limitScale);
+    if (raw.webhookRetryMinutes !== undefined) out.webhookRetryMinutes = clampRetryMinutes(raw.webhookRetryMinutes);
   }
   return out;
 }
@@ -284,6 +297,13 @@ async function rotateApiKey(id) {
 const secretCache = new Map(); // id -> { secret, at }
 const SECRET_TTL_MS = 60_000;
 
+// Hourly sweep (src/retention.js): cached decrypted secrets live one minute.
+function sweepSecretCache(now = Date.now()) {
+  let n = 0;
+  for (const [id, e] of secretCache) if (now - e.at >= SECRET_TTL_MS) { secretCache.delete(id); n++; }
+  return n;
+}
+
 async function rotateWebhookSecret(id) {
   const secret = appCrypto.generateSigningSecret();
   const res = await db.query(
@@ -359,5 +379,5 @@ module.exports = {
   resolveByApiKey, resolveByName, peek, invalidateRegistry,
   listConnections, getConnection, createConnection, updateConnection,
   rotateApiKey, rotateWebhookSecret, getWebhookSecret, deleteConnection,
-  markLinked, markUnlinked, setStatus, updateAutoStatus,
+  markLinked, markUnlinked, setStatus, updateAutoStatus, sweepSecretCache,
 };
