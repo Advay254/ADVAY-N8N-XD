@@ -3,7 +3,7 @@
 // a card by adding one function to that list. Every limit shown is the one the
 // server enforces; the server stays the authority.
 
-import { el, button, card, switchRow, textField, textareaField, banner, skeletonLines, errorState, emptyState, dataTable, withBusy, mount, toast, fmtDateTime, fmtUntil } from '../shared/ui.js';
+import { el, button, card, switchRow, textField, textareaField, banner, skeletonLines, errorState, emptyState, dataTable, withBusy, mount, toast, fmtDateTime, fmtUntil, confirmDialog, kvList } from '../shared/ui.js';
 import { api, conn, errorMessage } from './api.js';
 
 // ----- Card: Message batching -----
@@ -206,8 +206,81 @@ async function pausedCard(ctx) {
   return c;
 }
 
+// ----- Card: Chat history -----
+async function historyCard(ctx) {
+  const url = conn(ctx.name, '/history/settings');
+  const zone = el('div');
+  mount(zone, skeletonLines(4));
+  const c = card({
+    title: 'Chat history',
+    sub: 'Off by default. Applies to this connection only.',
+    body: zone,
+  });
+
+  async function load() {
+    mount(zone, skeletonLines(4));
+    try {
+      const d = await api.get(url);
+      build(d.settings, d.stored);
+    } catch (e) { mount(zone, errorState(errorMessage(e), load)); }
+  }
+
+  function build(s, stored) {
+    const on = switchRow({
+      title: 'Keep recent chat history',
+      help: 'The last 12 messages of each personal chat are kept for 25 hours, encrypted, and used only when your workflow asks for them. Groups, statuses and numbers on the human-only list are never kept.',
+      checked: s.enabled,
+    });
+    const msg = el('div', { role: 'status', class: 'save-msg' });
+    const save = button('Save chat history', { kind: 'primary' });
+    const clear = button('Clear all history', { kind: 'danger' });
+    const counts = kvList([
+      ['Chats stored now', String(stored ? stored.chats : 0)],
+      ['Messages stored now', String(stored ? stored.messages : 0)],
+    ]);
+
+    save.addEventListener('click', () => withBusy(save, async () => {
+      mount(msg);
+      try {
+        const d = await api.put(url, { enabled: on.input.checked });
+        build(d.settings, d.stored);
+        const again = zone.querySelector('.save-msg');
+        if (again) mount(again, banner('success', 'Saved', `Saved at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`));
+        toast(d.settings.enabled ? 'Chat history is on.' : 'Chat history is off and the stored history was deleted.');
+      } catch (e) {
+        mount(msg, banner('danger', 'Not saved', errorMessage(e)));
+        toast(errorMessage(e), 'error');
+      }
+    }));
+
+    clear.addEventListener('click', async () => {
+      const ok = await confirmDialog({
+        title: 'Clear all chat history?',
+        message: 'Every stored message of this connection is deleted now. New messages are stored again if chat history is on.',
+        confirmLabel: 'Clear all history', danger: true,
+      });
+      if (!ok) return;
+      await withBusy(clear, async () => {
+        try {
+          await api.del(conn(ctx.name, '/history'));
+          toast('Chat history cleared.');
+          await load();
+        } catch (e) { toast(errorMessage(e), 'error'); }
+      });
+    });
+
+    mount(zone, el('div', { class: 'stack' },
+      el('div', { class: 'switch-list' }, on.row),
+      counts, msg,
+      el('div', { class: 'cluster' }, save, clear)));
+  }
+
+  await load();
+  return c;
+}
+
 // Add a new card to this tab by adding its builder here.
-const CARDS = [batchingCard, takeoverCard, pausedCard];
+const CARDS = [batchingCard, takeoverCard, pausedCard, historyCard];
 
 export async function renderConversationsTab(ctx) {
   const root = el('div', { class: 'stack-lg' });

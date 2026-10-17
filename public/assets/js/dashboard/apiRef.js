@@ -95,6 +95,10 @@ const GROUPS = [
     ['GET', '/takeover/paused', 'Chats that are paused now, with their end times.', [], null],
     ['POST', '/takeover/pause', 'Pause one private chat by hand.', [['chatId', 'text', 'A number or a person ID. Not a group.'], ['minutes', 'number, optional', '5 to 1440. Default is the configured pause length.']], { chatId: '254700000000', minutes: 60 }, 'Refused with 409 while human takeover is off.'],
     ['POST', '/takeover/resume', 'Resume one paused chat.', [['chatId', 'text', '']], { chatId: '254700000000' }],
+    ['GET', '/history?chat=254700000000&limit=12', 'Read the last messages of one personal chat, oldest first.', [['chat', 'text', 'A phone number with country code, or a personal WhatsApp id. Groups and the connection\'s own number answer 400.'], ['limit', 'number, optional', '1 to 12. Default 12.']], null, 'Off by default. Not found, switched off and human-only chats answer 200 with found false and a plain note. Reading does not count against the safety limits.'],
+    ['DELETE', '/history?chat=254700000000', 'Delete the stored history of one chat. Without chat, deletes all stored history of the connection.', [['chat', 'text, optional', 'Leave it out to delete everything stored for this connection.']], null],
+    ['GET', '/history/settings', 'Chat history switch, hard limits and how much is stored now.', [], null],
+    ['PUT', '/history/settings', 'Switch chat history on or off.', [['enabled', 'true or false', 'Switching off deletes the stored history at once.']], { enabled: true }],
     ['GET', '/health', 'Server health. Needs no key.', [], null],
   ] },
 ];
@@ -154,6 +158,28 @@ const fresh = Math.abs(Date.now() / 1000 - Number(ts)) < 300;
 if (!same || !fresh) throw new Error('Rejected: bad signature or old timestamp');
 
 return [{ json: JSON.parse(raw) }];`;
+
+const HISTORY_FOUND = `{
+  "success": true,
+  "found": true,
+  "chat": "254700000000",
+  "count": 2,
+  "messages": [
+    { "id": "MSG1", "at": "2026-10-17T09:00:00.000Z", "timestamp": 1760691600000, "ageSeconds": 300,
+      "from": "contact", "direction": "in", "type": "text", "text": "Is the room available?", "quotedId": null },
+    { "id": "MSG2", "at": "2026-10-17T09:01:00.000Z", "timestamp": 1760691660000, "ageSeconds": 240,
+      "from": "bot", "direction": "out", "type": "text", "text": "Yes, it is.", "quotedId": "MSG1" }
+  ]
+}`;
+
+const HISTORY_NONE = `{
+  "success": true,
+  "found": false,
+  "chat": "254700000000",
+  "count": 0,
+  "messages": [],
+  "note": "No messages recorded with this number. You have either never talked to them, or the last conversation is older than 25 hours."
+}`;
 
 const PAYLOAD = `{
   "event": "message.received",
@@ -227,13 +253,20 @@ export async function renderApiRef() {
     el('p', { class: 'fine-print', text: 'A failed delivery is retried after about 5 seconds, 20 seconds, 60 seconds and then every 2 minutes, but only while the event is younger than the connection\'s retry window (0 to 5 minutes, default 5). After that it is deleted and never sent later. A 404 or 410 answer drops the event at once, and other 4xx answers except 408 and 429 are not retried. Events that were held back carry delayed: true and ageSeconds next to timestamp, and are replayed oldest first, 1 to 3 seconds apart.' }),
     el('p', { class: 'fine-print', text: 'Headers on every delivery: X-ADVIX-Event, X-ADVIX-Delivery, X-ADVIX-Timestamp (seconds) and X-ADVIX-Signature.' })) });
 
+  const hist = card({ title: 'Chat history as an AI agent tool', body: el('div', { class: 'stack' },
+    el('div', { class: 'prose' },
+      el('p', { text: 'Turn on Chat history for a connection (Conversations tab). Then give your n8n AI agent an HTTP Request Tool with these settings, and describe it as: Reads the last 12 messages of a personal chat, from the contact, the bot or the owner. Input: the phone number.' }),
+      el('p', { text: 'Method GET, URL ' + BASE_URL + '/history, header X-API-Key with your key (shown here as YOUR_API_KEY), and one query parameter named chat that the agent fills in with the phone number. Messages are kept for 25 hours at most, 12 per chat, and only for personal chats.' })),
+    codeBlock(HISTORY_FOUND, 'Answer when there are messages'),
+    codeBlock(HISTORY_NONE, 'Answer when there are none (also when the feature is off or the chat is human only, with a different note)')) });
+
   const sig = card({ title: 'Verify the signature', body: el('div', { class: 'stack' },
     el('div', { class: 'prose' },
       el('p', { text: 'Each delivery is signed so you know it came from this gateway. The signature is "sha256=" followed by the HMAC-SHA256 of the timestamp, a dot, and the exact raw body, using the connection\'s signing secret.' }),
       el('p', { text: 'Compute it on the raw body, not on parsed JSON, compare in constant time, and reject old timestamps. The example works in an n8n Code node.' })),
     codeBlock(VERIFY, 'n8n Code node')) });
 
-  const top = el('div', { class: 'stack-lg' }, intro, replies, idem, hooks, sig,
+  const top = el('div', { class: 'stack-lg' }, intro, replies, idem, hooks, hist, sig,
     el('div', { class: 'stack' }, el('h2', { class: 'card-title', text: 'Endpoints' }), s.node, list, none));
   return { node: el('div', null, head, top), title: 'API reference' };
 }
