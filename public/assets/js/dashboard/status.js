@@ -32,7 +32,7 @@ export async function renderStatus(tabId) {
     const zone = el('div', { class: 'stack' });
     const usage = el('div', { class: 'stack-sm' });
     const done = new Set();   // actions already taken in this page, so they are not offered twice
-    async function fillUsage() { const s = await loadSafety(name); if (!destroyed) mount(usage, usageFrom(s, 'statusViewsPerDay', 'Views today'), usageFrom(s, 'statusInteractionsPerDay', 'Likes, reactions and replies today')); }
+    async function fillUsage() { const s = await loadSafety(name); if (!destroyed) mount(usage, usageFrom(s, 'statusViewsPerDay', 'Views in the last 24 hours'), usageFrom(s, 'statusInteractionsPerDay', 'Likes, reactions and replies in the last 24 hours')); }
 
     async function load() {
       mount(zone, skeletonLines(5));
