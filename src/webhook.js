@@ -118,8 +118,17 @@ function isEventEnabled(connectionId, event) {
   return row.settings.events.includes(event);
 }
 
+// Events that are about one chat. While a chat is paused for the human (human
+// takeover), or its number is on the human-only list, none of them is delivered:
+// not queued, not held and not replayed later, whatever the event toggles say.
+const CHAT_EVENTS = new Set(['message.received', 'message.status', 'message.reaction', 'message.deleted', 'message.edited', 'presence.update', 'call.received']);
+
 function enqueue(connectionId, event, data) {
   if (stopping || !isEventEnabled(connectionId, event)) return;
+  if (CHAT_EVENTS.has(event) && data) {
+    const chat = data.chatId || data.from;
+    try { if (chat && require('./takeover').isSilenced(connectionId, chat)) return; } catch { /* takeover never blocks delivery by failing */ }
+  }
   const q = getQueue(connectionId);
   if (q.items.length >= setting.WEBHOOK_QUEUE_MAX) {
     const old = q.items.shift();
@@ -397,4 +406,4 @@ function stats(connectionId) {
   return { queued: q.items.length, inflight: q.inflight, breakerOpen: q.breaker.openUntil > Date.now(), consecutiveFailures: q.breaker.fails };
 }
 
-module.exports = { enqueue, isEventEnabled, flush, drop, stats, sendTest, deliveries, pruneLogs, sweep, SYSTEM_EVENTS, _internals: { classify, retryWindowMs, queues, logs } };
+module.exports = { enqueue, isEventEnabled, CHAT_EVENTS, flush, drop, stats, sendTest, deliveries, pruneLogs, sweep, SYSTEM_EVENTS, _internals: { classify, retryWindowMs, queues, logs } };

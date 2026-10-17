@@ -10,6 +10,7 @@ const safety                = require('./safety');
 const jids                  = require('./jids');
 const autostatus            = require('./autostatus');
 const batching              = require('./batching');
+const takeover              = require('./takeover');
 
 // [PATCH] Baileys WAMessageStatus ack levels, mapped to the same terms
 // WhatsApp's own UI uses: single grey tick (sent), double grey (delivered),
@@ -57,6 +58,24 @@ function handleEvents(sock, connId) {
     return true;
   };
 
+  // Human takeover: was this outgoing message typed by a person? It must be real
+  // content (not a reaction, protocol or housekeeping message, not a status). The
+  // ids of messages the gateway sent itself are excluded inside takeover.noteOutgoing.
+  function humanReplyCheck(sock, message, type) {
+    try {
+      if (!takeover.isOn(connId)) return;
+      const t = getMessageType(unwrapMessage(message.message));
+      if (!HUMAN_CONTENT.has(t)) return;
+      const jid = jidNormalizedUser(message.key.remoteJid);
+      if (jid === 'status@broadcast') return;
+      takeover.noteOutgoing(connId, {
+        jid, id: message.key.id, at: toMs(message.messageTimestamp), viaAppend: type === 'append',
+        alt: message.key.remoteJidAlt,
+        selfJids: [sock.user && sock.user.id, sock.user && sock.user.lid].filter(Boolean).map(safeNormalize),
+      });
+    } catch { /* never stops message handling */ }
+  }
+
   // Messages of one chat are handled one after the other while batching is on,
   // so a photo can never overtake the text that came before it.
   const order = new Map();   // chat jid -> promise of the last queued piece of work
@@ -94,6 +113,9 @@ function handleEvents(sock, connId) {
     for (const message of messages) {
       try {
         if (!message.message) continue;
+        // Human takeover looks at outgoing messages BEFORE the skip logic below:
+        // a message sent by a person from the phone is the signal that starts a pause.
+        if (message.key.fromMe) humanReplyCheck(sock, message, type);
         if (type === 'append') {
           // The echo of our own sends also arrives as "append"; never forward it.
           if (message.key.fromMe) continue;
@@ -118,6 +140,10 @@ function handleEvents(sock, connId) {
           const who = jidNormalizedUser(message.key.participant);
           safety.noteGroupSeen(connId, [who, message.key.participantAlt, store.pnForLid(connId, who), store.lidForPn(connId, who)].filter(Boolean), toMs(message.messageTimestamp));
         }
+
+        // A chat paused for the human, or a number on the human-only list: nothing
+        // about it reaches the webhook (the bookkeeping above still happened).
+        if (takeover.isSilenced(connId, jid)) continue;
 
         if (jid === 'status@broadcast') { await handleStatus(sock, message, msgContent, connId, wantsMedia()); continue; }
         if (msgContent.reactionMessage) {
@@ -217,6 +243,9 @@ function handleEvents(sock, connId) {
     enqueue(connId, 'presence.update', { chatId: id, presences });
   });
 }
+
+// Content types that count as a message a person typed or sent (human takeover).
+const HUMAN_CONTENT = new Set(['text', 'image', 'video', 'audio', 'document', 'sticker', 'location', 'live_location', 'contact', 'contacts', 'poll', 'video_note']);
 
 function safeNormalize(jid) {
   try { return jid ? jidNormalizedUser(jid) : ''; } catch { return jid || ''; }

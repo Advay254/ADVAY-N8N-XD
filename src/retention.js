@@ -30,13 +30,16 @@ const MAX_AGE_MS = C.EVENT_RETENTION_MS;   // 25 hours
 const SWEPT_TABLES = Object.freeze([
   Object.freeze({ table: 'gw_auto_status',  column: 'posted_at', label: 'Automatic status schedule' }),
   Object.freeze({ table: 'gw_auto_actions', column: 'at',        label: 'Automatic status actions' }),
+  // Human takeover pauses. created_at is when the row was last written; the row is
+  // also deleted as soon as the pause has ended (src/takeover).
+  Object.freeze({ table: 'gw_chat_pauses',  column: 'created_at', label: 'Human takeover pauses' }),
 ]);
 
 // Never swept: configuration and operating state. The sweep refuses to delete
 // from these, and refuses to use any of the listed columns as an age column.
 const NEVER_SWEPT = Object.freeze({
   gw_connections:  Object.freeze({ why: 'Connection configuration: names, webhook addresses, settings, key hashes and encrypted signing secrets.',
-    columns: Object.freeze(['id', 'name', 'webhook_url', 'webhook_secret_enc', 'api_key_hash', 'phone_number', 'status', 'link_state', 'linked_at', 'settings', 'auto_status', 'batching', 'created_at', 'updated_at']) }),
+    columns: Object.freeze(['id', 'name', 'webhook_url', 'webhook_secret_enc', 'api_key_hash', 'phone_number', 'status', 'link_state', 'linked_at', 'settings', 'auto_status', 'batching', 'takeover', 'created_at', 'updated_at']) }),
   gw_meta:         Object.freeze({ why: 'Global settings and the encryption key check.',
     columns: Object.freeze(['key', 'value', 'updated_at']) }),
   gw_auth_state:   Object.freeze({ why: 'The encrypted WhatsApp login of each connection. Deleting it would log the number out.',
@@ -120,6 +123,11 @@ function declareAll() {
   // delivered at the latest after the hold ceiling (30 seconds).
   declare({ id: 'batching.pending', label: 'Text messages held for batching before they are delivered (memory only, at most 30 seconds)', where: 'memory', maxAgeMs: C.BATCHING.holdMaxMs,
     prune: lazy('./batching', (m, now) => m.sweep(now)) });
+
+  // Human takeover (v1.5.2)
+  declare({ id: 'takeover.pauses', label: 'Chats paused for the human, in memory (each ends by itself, 24 hours at most; also saved in gw_chat_pauses)', where: 'memory', maxAgeMs: MAX_AGE_MS,
+    prune: lazy('./takeover', (m, now) => m.sweep(now)) });
+  declare({ id: 'takeover.own_ids', label: 'Ids of messages this gateway sent itself (to tell them from messages a person sent)', where: 'memory', maxAgeMs: MAX_AGE_MS });
 
   // Short caches and counters
   declare({ id: 'cache.groups', label: 'Cached group list', where: 'memory', maxAgeMs: C.GROUPS_CACHE_MS,

@@ -42,6 +42,7 @@ const rateLimiter   = require('./rateLimiter');
 const safety        = require('./safety');
 const autostatus    = require('./autostatus');
 const batching      = require('./batching');
+const takeover      = require('./takeover');
 const { RECONNECT } = require('./safety/constants');
 
 const OWNER_ID          = `${os.hostname()}:${process.pid}:${crypto.randomBytes(4).toString('hex')}`;
@@ -169,6 +170,7 @@ async function acquireLease(s) {
 
 async function releaseLease(s) {
   autostatus.detach(s.id);   // the schedule only runs where the lease is held
+  takeover.detach(s.id);     // so do the chat pauses
   s.held = false;
   s.leaseValidUntil = 0;
   try { await leases.release(s.id, OWNER_ID); }
@@ -178,6 +180,7 @@ async function releaseLease(s) {
 function loseLease(s, why) {
   log.warn(`Stopping the socket for connection "${s.name}": ${why}.`);
   autostatus.detach(s.id);
+  takeover.detach(s.id);
   s.held = false;
   s.leaseValidUntil = 0;
   s.pairing = false;
@@ -272,6 +275,7 @@ async function connectSocket(id) {
     const authStore = await useEncryptedPostgresAuthState(id);
     await safety.attach(id);   // loads saved counters while this instance holds the lease
     await autostatus.attach(id).catch(err => log.warn('Could not start the auto status schedule.', { message: err && err.message }));
+    await takeover.attach(id).catch(err => log.warn('Could not load the chat pauses.', { message: err && err.message }));   // before the socket exists, so no message is judged without them
 
     if (s.deleted || stopping || !s.held) { s.status = 'disconnected'; return null; }
 
@@ -533,6 +537,7 @@ function dropLocal(id) {
   safety.drop(id);
   autostatus.detach(id);
   batching.drop(id);   // pending batches of a removed connection are discarded
+  takeover.detach(id);
   states.delete(id);
 }
 
@@ -677,7 +682,8 @@ async function stopAll() {
   await webhook.flush(8_000);
   await safety.flushAll().catch(() => {});   // counters are saved before leases are released
   await autostatus.flushAll().catch(() => {});   // the auto status schedule is saved too
-  for (const s of list) autostatus.detach(s.id);
+  await takeover.flushAll().catch(() => {});     // and the chat pauses
+  for (const s of list) { autostatus.detach(s.id); takeover.detach(s.id); }
 
   try {
     if (db.isReady()) await leases.releaseAll(OWNER_ID);
