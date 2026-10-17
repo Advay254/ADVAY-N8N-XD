@@ -42,6 +42,7 @@ const rateLimiter   = require('./rateLimiter');
 const safety        = require('./safety');
 const autostatus    = require('./autostatus');
 const batching      = require('./batching');
+const history       = require('./history');
 const takeover      = require('./takeover');
 const { RECONNECT } = require('./safety/constants');
 
@@ -409,6 +410,7 @@ async function onConnectionUpdate(s, sock, update) {
     s.pairing = false;
     s.nextAttemptAt = Infinity; // never auto-reconnect a logged-out connection
     batching.drop(s.id);   // disconnected for good: pending batches are discarded
+    history.purge(s.id);   // logged out by WhatsApp: the stored chat history goes
     if (s.linkState === 'linked') {
       s.linkState = 'unlinked';
       log.warn(`WhatsApp logged out connection "${s.name}". Link it again from the dashboard.`);
@@ -526,6 +528,7 @@ async function logoutConnection(id) {
     await releaseLease(s);
   }
   batching.drop(id);   // logged out on purpose: pending batches are discarded
+  await history.purge(id);   // and its stored chat history goes
   await connectionsDb.markUnlinked(id);
 }
 
@@ -537,6 +540,7 @@ function dropLocal(id) {
   safety.drop(id);
   autostatus.detach(id);
   batching.drop(id);   // pending batches of a removed connection are discarded
+  history.drop(id);    // and its waiting history writes (the stored rows go with the connection row)
   takeover.detach(id);
   states.delete(id);
 }
@@ -683,6 +687,7 @@ async function stopAll() {
   await safety.flushAll().catch(() => {});   // counters are saved before leases are released
   await autostatus.flushAll().catch(() => {});   // the auto status schedule is saved too
   await takeover.flushAll().catch(() => {});     // and the chat pauses
+  await history.flushAll().catch(() => {});      // and the chat history writes still waiting
   for (const s of list) { autostatus.detach(s.id); takeover.detach(s.id); }
 
   try {

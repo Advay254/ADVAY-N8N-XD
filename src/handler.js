@@ -11,6 +11,7 @@ const jids                  = require('./jids');
 const autostatus            = require('./autostatus');
 const batching              = require('./batching');
 const takeover              = require('./takeover');
+const history               = require('./history');
 
 // [PATCH] Baileys WAMessageStatus ack levels, mapped to the same terms
 // WhatsApp's own UI uses: single grey tick (sent), double grey (delivered),
@@ -76,6 +77,32 @@ function handleEvents(sock, connId) {
     } catch { /* never stops message handling */ }
   }
 
+  // Chat history (off unless switched on for this connection). Capturing only
+  // queues a write in memory; nothing here waits for the database, the webhook or
+  // batching, and it never changes what is delivered.
+  function historyCapture(sock, message) {
+    try {
+      if (!history.isOn(connId)) return;
+      const content = unwrapMessage(message.message);
+      const type = getMessageType(message.message);
+      // An edit or a delete for everyone that arrives as a protocol message.
+      if (type === 'protocol') {
+        const pm = content.protocolMessage || {};
+        if ((pm.type === 0 || pm.type === 'REVOKE') && pm.key && pm.key.id) history.onDeleted(connId, pm.key.id);
+        return;
+      }
+      if (!history.STORE_TYPES.has(type)) return;
+      const jid = safeNormalize(message.key.remoteJid);
+      if (!jid || jid === 'status@broadcast') return;
+      const o = {
+        jid, alt: message.key.remoteJidAlt, id: message.key.id, at: toMs(message.messageTimestamp), type,
+        text: historyText(content, type), quotedId: extractQuotedId(content),
+        selfJids: [sock.user && sock.user.id, sock.user && sock.user.lid].filter(Boolean).map(safeNormalize),
+      };
+      if (message.key.fromMe) history.noteOutgoingSeen(connId, o); else history.noteIncoming(connId, o);
+    } catch { /* never stops message handling */ }
+  }
+
   // Messages of one chat are handled one after the other while batching is on,
   // so a photo can never overtake the text that came before it.
   const order = new Map();   // chat jid -> promise of the last queued piece of work
@@ -116,10 +143,14 @@ function handleEvents(sock, connId) {
         // Human takeover looks at outgoing messages BEFORE the skip logic below:
         // a message sent by a person from the phone is the signal that starts a pause.
         if (message.key.fromMe) humanReplyCheck(sock, message, type);
+        // Chat history sees outgoing messages (typed on the phone, or the echo of a
+        // gateway send) before the skip logic too; storing by message id makes a
+        // second sighting harmless.
+        if (message.key.fromMe) historyCapture(sock, message);
         if (type === 'append') {
           // The echo of our own sends also arrives as "append"; never forward it.
           if (message.key.fromMe) continue;
-          if (Date.now() - toMs(message.messageTimestamp) > APPEND_MAX_AGE_MS) continue;
+          if (Date.now() - toMs(message.messageTimestamp) > APPEND_MAX_AGE_MS) { historyCapture(sock, message); continue; }   // too old for an event, still recent enough for the history
         }
         if (!firstTime(message.key.id)) continue;
 
@@ -140,6 +171,9 @@ function handleEvents(sock, connId) {
           const who = jidNormalizedUser(message.key.participant);
           safety.noteGroupSeen(connId, [who, message.key.participantAlt, store.pnForLid(connId, who), store.lidForPn(connId, who)].filter(Boolean), toMs(message.messageTimestamp));
         }
+
+        // Chat history: stored at once, whatever takeover or batching do with the event.
+        if (!message.key.fromMe) historyCapture(sock, message);
 
         // A chat paused for the human, or a number on the human-only list: nothing
         // about it reaches the webhook (the bookkeeping above still happened).
@@ -188,7 +222,7 @@ function handleEvents(sock, connId) {
     for (const { key, update } of updates) {
       if (update.message === null) {
         if (key.remoteJid === 'status@broadcast') autostatus.onDeleted(connId, key.id);
-        else batching.onDeleted(connId, safeNormalize(key.remoteJid), key.id);   // removed from a pending batch
+        else { batching.onDeleted(connId, safeNormalize(key.remoteJid), key.id); history.onDeleted(connId, key.id); }   // removed from a pending batch, and from the history
         enqueue(connId, 'message.deleted', { chatId: key.remoteJid, messageId: key.id, fromMe: key.fromMe, participant: key.participant || null });
         continue;
       }
@@ -196,6 +230,7 @@ function handleEvents(sock, connId) {
       if (edited) {
         const newText = edited.conversation || edited.extendedTextMessage?.text || '';
         batching.onEdited(connId, safeNormalize(key.remoteJid), key.id, newText);   // a pending batch uses the new text
+        history.onEdited(connId, key.id, newText);
         enqueue(connId, 'message.edited', { chatId: key.remoteJid, messageId: key.id, newText, fromMe: key.fromMe });
       }
       // Real delivery/read tracking: "success: true" from /send/* only means
@@ -246,6 +281,25 @@ function handleEvents(sock, connId) {
 
 // Content types that count as a message a person typed or sent (human takeover).
 const HUMAN_CONTENT = new Set(['text', 'image', 'video', 'audio', 'document', 'sticker', 'location', 'live_location', 'contact', 'contacts', 'poll', 'video_note']);
+
+// The text kept for the history: the text or caption, or a title for the types
+// that have one. Never a file, a key or a link.
+function historyText(content, type) {
+  if (type === 'location' || type === 'live_location') {
+    const l = content.locationMessage || content.liveLocationMessage || {};
+    return l.name || l.address || '';
+  }
+  if (type === 'contact') return (content.contactMessage && content.contactMessage.displayName) || '';
+  if (type === 'contacts') return (content.contactsArrayMessage && content.contactsArrayMessage.displayName) || '';
+  if (type === 'document') return extractText(content) || (content.documentMessage && content.documentMessage.fileName) || '';
+  if (type === 'audio' || type === 'sticker' || type === 'video_note') return '';
+  if (type === 'button_reply') {
+    const b = content.buttonsResponseMessage || content.templateButtonReplyMessage || {};
+    return b.selectedDisplayText || b.selectedButtonId || b.selectedId || '';
+  }
+  if (type === 'list_reply') return (content.listResponseMessage && (content.listResponseMessage.title || (content.listResponseMessage.singleSelectReply || {}).selectedRowId)) || '';
+  return extractText(content);
+}
 
 function safeNormalize(jid) {
   try { return jid ? jidNormalizedUser(jid) : ''; } catch { return jid || ''; }
