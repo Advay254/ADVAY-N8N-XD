@@ -54,6 +54,7 @@ router.post('/text', checkConnection, route('POST /send/text', async (req, res) 
   const qid = optQuotedId(b);
   await dispatch(req, res, {
     action: 'message', to, ignorePause, fingerprint: fingerprint('text', text), typingChars: text.length,
+    history: { type: 'text', text, quotedId: qid },
     run: (sock) => sock.sendMessage(to, { text }, quoted(to, qid, req.connId)),
   });
 }));
@@ -69,6 +70,7 @@ router.post('/image', checkConnection, uploadSingleFile, route('POST /send/image
   const { buffer } = await mediaBuffer(req, b);
   await dispatch(req, res, {
     action: 'message', to, ignorePause, fingerprint: fingerprint('image', caption, buffer),
+    history: { type: 'image', text: caption, quotedId: qid },
     run: (sock) => sock.sendMessage(to, { image: buffer, caption, viewOnce }, quoted(to, qid, req.connId)),
   });
 }));
@@ -84,6 +86,7 @@ router.post('/video', checkConnection, uploadSingleFile, route('POST /send/video
   const { buffer } = await mediaBuffer(req, b);
   await dispatch(req, res, {
     action: 'message', to, ignorePause, fingerprint: fingerprint('video', caption, buffer),
+    history: { type: 'video', text: caption, quotedId: qid },
     run: (sock) => sock.sendMessage(to, { video: buffer, caption, viewOnce }, quoted(to, qid, req.connId)),
   });
 }));
@@ -100,6 +103,7 @@ router.post('/audio', checkConnection, uploadSingleFile, route('POST /send/audio
   const audio = prepareAudio(media.buffer, media.mimetype, ptt);
   await dispatch(req, res, {
     action: 'message', to, ignorePause, fingerprint: fingerprint('audio', audio.buffer),
+    history: { type: 'audio', text: '', quotedId: qid },
     run: (sock) => sock.sendMessage(to, { audio: audio.buffer, mimetype: audio.mimetype, ptt: audio.ptt }, quoted(to, qid, req.connId)),
   });
 }));
@@ -116,6 +120,7 @@ router.post('/document', checkConnection, uploadSingleFile, route('POST /send/do
   const fileName = V.fileName(b.filename || media.name, 'filename');
   await dispatch(req, res, {
     action: 'message', to, ignorePause, fingerprint: fingerprint('document', caption, fileName, media.buffer),
+    history: { type: 'document', text: caption || fileName, quotedId: qid },
     run: (sock) => sock.sendMessage(to, {
       document: media.buffer,
       fileName,
@@ -151,6 +156,7 @@ router.post('/location', checkConnection, route('POST /send/location', async (re
   const qid = optQuotedId(b);
   await dispatch(req, res, {
     action: 'message', to, ignorePause, fingerprint: fingerprint('location', latitude, longitude, name, address),
+    history: { type: 'location', text: name || address, quotedId: qid },
     run: (sock) => sock.sendMessage(to,
       { location: { degreesLatitude: latitude, degreesLongitude: longitude, name, address } },
       quoted(to, qid, req.connId)),
@@ -170,6 +176,7 @@ router.post('/contact', checkConnection, route('POST /send/contact', async (req,
   const qid = optQuotedId(b);
   await dispatch(req, res, {
     action: 'message', to, ignorePause, fingerprint: fingerprint('contact', displayName, phone),
+    history: { type: 'contact', text: displayName, quotedId: qid },
     run: (sock) => sock.sendMessage(to,
       { contacts: { displayName, contacts: [{ vcard }] } },
       quoted(to, qid, req.connId)),
@@ -186,6 +193,7 @@ router.post('/poll', checkConnection, route('POST /send/poll', async (req, res) 
   // Polls count as messages.
   await dispatch(req, res, {
     action: 'message', to, ignorePause, fingerprint: fingerprint('poll', question, ...options),
+    history: { type: 'poll', text: question },
     run: (sock) => sock.sendMessage(to, { poll: { name: question, values: options, selectableCount: multiSelect ? options.length : 1 } }),
   });
 }));
