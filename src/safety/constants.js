@@ -166,6 +166,20 @@ const TAKEOVER = Object.freeze({
   maxPausesPerConn: 2_000,         // pauses held in memory per connection
 });
 
+// ── Chat history (v1.5.3) ─────────────────────────────────────────────
+// A short rolling record of the recent messages of each personal chat, kept in
+// the gateway's own database (text encrypted), read through GET /history. No
+// setting can raise these.
+const HISTORY = Object.freeze({
+  maxPerChat:    12,               // newest messages kept per chat
+  maxAgeMs:      25 * HOUR,        // nothing older is stored, and nothing is kept longer
+  maxTextChars:  2_000,            // text per message is cut here
+  queueMax:      2_000,            // writes waiting in memory; the oldest are dropped beyond this
+  flushBatch:    50,               // writes sent to the database at once
+  flushEveryMs:  1_000,            // how often waiting writes are flushed
+  ownerGraceMs:  2_000,            // an outgoing message waits this long so the echo of a gateway send is recognised first
+});
+
 // ── Reconnecting ──────────────────────────────────────────────────────
 const RECONNECT = Object.freeze({
   baseMs:     5_000,
@@ -229,5 +243,5 @@ module.exports = Object.freeze({
   DUPLICATE_WINDOW_MS, BULK_WINDOW_MS, BULK_MAX_RECIPIENTS,
   HTTP_MAX_WAIT_MS, QUEUE_ITEM_TTL_MS, NOT_CONNECTED_RETRY_MS,
   EXISTS_CACHE_MS, EXISTS_NEGATIVE_CACHE_MS, EXISTS_CACHE_MAX, GROUPS_CACHE_MS,
-  HEALTH, RECONNECT, WEBHOOK, RETENTION, BOUNDS, PERSIST_EVERY_MS, AUTO_STATUS, BATCHING, TAKEOVER, EVENT_RETENTION_MS, MEDIA_KEEP_MS,
+  HEALTH, RECONNECT, WEBHOOK, RETENTION, BOUNDS, PERSIST_EVERY_MS, AUTO_STATUS, BATCHING, TAKEOVER, HISTORY, EVENT_RETENTION_MS, MEDIA_KEEP_MS,
 });

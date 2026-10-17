@@ -905,7 +905,10 @@ class Engine {
       const result = await spec.run(sock);
       // The id of every message this gateway sends is remembered, so it is never
       // mistaken for a reply typed by a person on the phone.
-      try { require('../takeover').noteOwnSent(this.connId, spec.pickId ? spec.pickId(result) : result && result.key && result.key.id); } catch { /* never breaks a send */ }
+      const sentId = spec.pickId ? spec.pickId(result) : result && result.key && result.key.id;
+      try { require('../takeover').noteOwnSent(this.connId, sentId); } catch { /* never breaks a send */ }
+      // Chat history: a queued, in-memory write only. Never awaited, never throws.
+      if (spec.history) { try { require('../history').noteSent(this.connId, { to: spec.to, id: sentId, history: spec.history }); } catch { /* never breaks a send */ } }
       this.finish(job, 'sent', result);
       if (!spec.noHealth) this.recordOutcome(true);
       if (spec.action === 'message') store.addActivity(this.connId, 'message_sent', { to: spec.to, queueId: job.id, class: job.cls });
