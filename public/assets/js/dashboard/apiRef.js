@@ -88,6 +88,8 @@ const GROUPS = [
     ['PUT', '/autostatus/settings', 'Change auto status settings.', [['autoView', 'true or false', 'More fields are listed by GET /autostatus/settings.']], { autoView: true }],
     ['GET', '/autostatus/summary', 'What auto status did today and what is next.', [], null],
     ['GET', '/autostatus/recent', 'Recent automatic actions.', [['limit', 'number, optional', '']], null],
+    ['GET', '/batching/settings', 'Message batching settings and the hard limits.', [], null, 'Off by default. When on, text messages from one person in a private chat are held briefly and delivered as one message.received event that carries a batch object.'],
+    ['PUT', '/batching/settings', 'Change message batching settings.', [['enabled', 'true or false', ''], ['quietSeconds', 'number, optional', '2 to 15. Wait after the latest message.'], ['maxHoldSeconds', 'number, optional', '5 to 30. Longest wait from the first message. Not lower than quietSeconds.']], { enabled: true, quietSeconds: 4, maxHoldSeconds: 12 }],
     ['GET', '/health', 'Server health. Needs no key.', [], null],
   ] },
 ];

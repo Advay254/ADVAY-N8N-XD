@@ -5,6 +5,7 @@ import { api, conn, errorMessage } from './api.js';
 import { renderOverview } from './tabOverview.js';
 import { renderWebhookTab } from './tabWebhook.js';
 import { renderActivityTab } from './tabActivity.js';
+import { renderConversationsTab } from './tabConversations.js';
 import { renderAutoStatusTab } from './tabAutoStatus.js';
 import { renderDangerTab } from './tabDanger.js';
 import { openAddConnection } from './addConnection.js';
@@ -13,6 +14,7 @@ const TABS = [
   { id: 'overview', label: 'Overview', render: renderOverview },
   { id: 'webhook', label: 'Webhook and keys', render: renderWebhookTab },
   { id: 'activity', label: 'Activity', render: renderActivityTab },
+  { id: 'conversations', label: 'Conversations', render: renderConversationsTab },
   { id: 'autostatus', label: 'Auto status', render: renderAutoStatusTab },
   { id: 'danger', label: 'Danger zone', render: renderDangerTab },
 ];
