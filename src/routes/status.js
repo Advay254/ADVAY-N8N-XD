@@ -194,6 +194,7 @@ router.post('/view', checkConnection, route('POST /status/view', async (req, res
   await dispatch(req, res, {
     action: 'statusView',
     noHealth: true,
+    refundOnFail: true,
     run: (sock) => sock.explicit.readMessages([{ remoteJid: STATUS_JID, id: messageId, fromMe: false, participant }]),
   }, warnShape(req.connId, 'view'));
 }));
