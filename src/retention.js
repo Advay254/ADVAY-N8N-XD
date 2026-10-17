@@ -36,7 +36,7 @@ const SWEPT_TABLES = Object.freeze([
 // from these, and refuses to use any of the listed columns as an age column.
 const NEVER_SWEPT = Object.freeze({
   gw_connections:  Object.freeze({ why: 'Connection configuration: names, webhook addresses, settings, key hashes and encrypted signing secrets.',
-    columns: Object.freeze(['id', 'name', 'webhook_url', 'webhook_secret_enc', 'api_key_hash', 'phone_number', 'status', 'link_state', 'linked_at', 'settings', 'auto_status', 'created_at', 'updated_at']) }),
+    columns: Object.freeze(['id', 'name', 'webhook_url', 'webhook_secret_enc', 'api_key_hash', 'phone_number', 'status', 'link_state', 'linked_at', 'settings', 'auto_status', 'batching', 'created_at', 'updated_at']) }),
   gw_meta:         Object.freeze({ why: 'Global settings and the encryption key check.',
     columns: Object.freeze(['key', 'value', 'updated_at']) }),
   gw_auth_state:   Object.freeze({ why: 'The encrypted WhatsApp login of each connection. Deleting it would log the number out.',
@@ -115,6 +115,11 @@ function declareAll() {
   for (const t of SWEPT_TABLES) {
     declare({ id: `db.${t.table}`, label: `${t.label} (table ${t.table})`, where: 'database', maxAgeMs: MAX_AGE_MS });
   }
+
+  // Message batching (v1.5.1): memory only, never written anywhere. A batch is
+  // delivered at the latest after the hold ceiling (30 seconds).
+  declare({ id: 'batching.pending', label: 'Text messages held for batching before they are delivered (memory only, at most 30 seconds)', where: 'memory', maxAgeMs: C.BATCHING.holdMaxMs,
+    prune: lazy('./batching', (m, now) => m.sweep(now)) });
 
   // Short caches and counters
   declare({ id: 'cache.groups', label: 'Cached group list', where: 'memory', maxAgeMs: C.GROUPS_CACHE_MS,

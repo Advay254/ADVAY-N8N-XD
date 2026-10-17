@@ -41,6 +41,7 @@ const webhook       = require('./webhook');
 const rateLimiter   = require('./rateLimiter');
 const safety        = require('./safety');
 const autostatus    = require('./autostatus');
+const batching      = require('./batching');
 const { RECONNECT } = require('./safety/constants');
 
 const OWNER_ID          = `${os.hostname()}:${process.pid}:${crypto.randomBytes(4).toString('hex')}`;
@@ -395,6 +396,7 @@ async function onConnectionUpdate(s, sock, update) {
     // WhatsApp refused this account. Reconnecting would only make it worse.
     s.pairing = false;
     s.nextAttemptAt = Infinity;
+    batching.drop(s.id);   // disconnected for good: pending batches are discarded
     log.warn(`WhatsApp refused connection "${s.name}" (forbidden). Reconnecting has been stopped.`);
     return;
   }
@@ -402,6 +404,7 @@ async function onConnectionUpdate(s, sock, update) {
   if (code === DisconnectReason.loggedOut) {
     s.pairing = false;
     s.nextAttemptAt = Infinity; // never auto-reconnect a logged-out connection
+    batching.drop(s.id);   // disconnected for good: pending batches are discarded
     if (s.linkState === 'linked') {
       s.linkState = 'unlinked';
       log.warn(`WhatsApp logged out connection "${s.name}". Link it again from the dashboard.`);
@@ -518,6 +521,7 @@ async function logoutConnection(id) {
     s.reconnectCount = 0;
     await releaseLease(s);
   }
+  batching.drop(id);   // logged out on purpose: pending batches are discarded
   await connectionsDb.markUnlinked(id);
 }
 
@@ -528,6 +532,7 @@ function dropLocal(id) {
   forgetSeen(id);
   safety.drop(id);
   autostatus.detach(id);
+  batching.drop(id);   // pending batches of a removed connection are discarded
   states.delete(id);
 }
 
@@ -660,6 +665,10 @@ function startSupervisor() {
 async function stopAll() {
   stopping = true;
   if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+
+  // Every pending message batch is delivered now, BEFORE the webhook queue is
+  // flushed below, so a normal redeploy loses nothing.
+  try { batching.flushAll('shutdown'); } catch (err) { log.warn('Could not deliver pending message batches on shutdown.', { message: err && err.message }); }
 
   const list = Array.from(states.values());
   for (const s of list) { s.pairing = false; stopSocket(s); }

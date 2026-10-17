@@ -9,6 +9,7 @@ const connectionsDb         = require('./db/connections');
 const safety                = require('./safety');
 const jids                  = require('./jids');
 const autostatus            = require('./autostatus');
+const batching              = require('./batching');
 
 // [PATCH] Baileys WAMessageStatus ack levels, mapped to the same terms
 // WhatsApp's own UI uses: single grey tick (sent), double grey (delivered),
@@ -56,6 +57,38 @@ function handleEvents(sock, connId) {
     return true;
   };
 
+  // Messages of one chat are handled one after the other while batching is on,
+  // so a photo can never overtake the text that came before it.
+  const order = new Map();   // chat jid -> promise of the last queued piece of work
+  function inOrder(chat, work) {
+    const run = (order.get(chat) || Promise.resolve()).then(work).catch(() => {});
+    order.set(chat, run);
+    run.then(() => { if (order.get(chat) === run) order.delete(chat); });
+    return run;
+  }
+
+  // Batching on: a plain text message joins the pending batch of its chat. Any
+  // other message flushes that batch first and is then delivered as a normal
+  // message.received event, in the original order. Media is never held.
+  async function handleBatchable(sock, message, msgContent, jid) {
+    const type = getMessageType(msgContent);
+    const text = type === 'text' ? extractText(msgContent) : '';
+    if (type === 'text' && text.trim() && batching.isOn(connId)) {
+      const payload = await buildMessagePayload(sock, message, msgContent, jid, false, connId);
+      if (batching.isOn(connId)) {
+        batching.add(connId, jid, { id: message.key.id, text: payload.text, timestamp: payload.timestamp, quotedId: payload.quotedMessageId || null, payload });
+        return;
+      }
+      enqueue(connId, 'message.received', payload);   // switched off while this was being prepared
+      return;
+    }
+    // Housekeeping (an edit or a revoke arriving as a protocol message) is not a
+    // message from the person, so it does not cut a batch short.
+    if (type !== 'protocol') batching.flushChat(connId, jid, 'other message');
+    const payload = await buildMessagePayload(sock, message, msgContent, jid, wantsMedia(), connId);
+    enqueue(connId, 'message.received', payload);
+  }
+
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify' && type !== 'append') return;
     for (const message of messages) {
@@ -98,6 +131,13 @@ function handleEvents(sock, connId) {
           continue;
         }
         if (!isEventEnabled(connId, 'message.received')) continue;
+        // Message batching (off unless switched on for this connection): only
+        // messages from another person in a direct chat take part. Everything
+        // else (groups, our own messages) is delivered exactly as before.
+        if (!message.key.fromMe && jids.isIndividual(jid) && batching.isOn(connId)) {
+          await inOrder(jid, () => handleBatchable(sock, message, msgContent, jid));
+          continue;
+        }
         const payload = await buildMessagePayload(sock, message, msgContent, jid, wantsMedia(), connId);
         enqueue(connId, 'message.received', payload);
       } catch { /* one bad message must not stop the rest of the batch */ }
@@ -122,12 +162,14 @@ function handleEvents(sock, connId) {
     for (const { key, update } of updates) {
       if (update.message === null) {
         if (key.remoteJid === 'status@broadcast') autostatus.onDeleted(connId, key.id);
+        else batching.onDeleted(connId, safeNormalize(key.remoteJid), key.id);   // removed from a pending batch
         enqueue(connId, 'message.deleted', { chatId: key.remoteJid, messageId: key.id, fromMe: key.fromMe, participant: key.participant || null });
         continue;
       }
       const edited = update.editedMessage?.message?.protocolMessage?.editedMessage;
       if (edited) {
         const newText = edited.conversation || edited.extendedTextMessage?.text || '';
+        batching.onEdited(connId, safeNormalize(key.remoteJid), key.id, newText);   // a pending batch uses the new text
         enqueue(connId, 'message.edited', { chatId: key.remoteJid, messageId: key.id, newText, fromMe: key.fromMe });
       }
       // Real delivery/read tracking: "success: true" from /send/* only means
@@ -174,6 +216,10 @@ function handleEvents(sock, connId) {
   sock.ev.on('presence.update', ({ id, presences }) => {
     enqueue(connId, 'presence.update', { chatId: id, presences });
   });
+}
+
+function safeNormalize(jid) {
+  try { return jid ? jidNormalizedUser(jid) : ''; } catch { return jid || ''; }
 }
 
 // ── Phone numbers and lid identifiers ─────────────────────────────────
