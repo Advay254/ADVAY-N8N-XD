@@ -130,6 +130,26 @@ const WEBHOOK = Object.freeze({
   logMax:           50,
 });
 
+// ── Message batching (v1.5.1) ─────────────────────────────────────────
+// Optional, per connection, off by default. Incoming text messages from one
+// person in a direct chat are held briefly and delivered to the webhook as one
+// combined message. Nothing here can be raised by a setting: a connection's own
+// quiet time and maximum hold only move inside these limits. Batches live in
+// memory only and never wait longer than maxHoldMaxMs.
+const BATCHING = Object.freeze({
+  quietDefaultMs:   4_000,
+  quietMinMs:       2_000,
+  quietMaxMs:       15_000,    // ceiling of the quiet time setting
+  holdDefaultMs:    12_000,
+  holdMinMs:        5_000,
+  holdMaxMs:        30_000,    // ceiling of the maximum hold setting
+  maxMessages:      20,        // a batch is delivered at once at this many messages
+  maxChars:         8_000,     // ... or at this many characters of text
+  finishedFactor:   0.6,       // wait about this share of the quiet time after a finished sentence
+  finishedMinMs:    2_000,     // ... but never less than this
+  unfinishedFactor: 1.5,       // wait this many times the quiet time after an unfinished one
+});
+
 // ── Reconnecting ──────────────────────────────────────────────────────
 const RECONNECT = Object.freeze({
   baseMs:     5_000,
@@ -193,5 +213,5 @@ module.exports = Object.freeze({
   DUPLICATE_WINDOW_MS, BULK_WINDOW_MS, BULK_MAX_RECIPIENTS,
   HTTP_MAX_WAIT_MS, QUEUE_ITEM_TTL_MS, NOT_CONNECTED_RETRY_MS,
   EXISTS_CACHE_MS, EXISTS_NEGATIVE_CACHE_MS, EXISTS_CACHE_MAX, GROUPS_CACHE_MS,
-  HEALTH, RECONNECT, WEBHOOK, RETENTION, BOUNDS, PERSIST_EVERY_MS, AUTO_STATUS, EVENT_RETENTION_MS, MEDIA_KEEP_MS,
+  HEALTH, RECONNECT, WEBHOOK, RETENTION, BOUNDS, PERSIST_EVERY_MS, AUTO_STATUS, BATCHING, EVENT_RETENTION_MS, MEDIA_KEEP_MS,
 });
