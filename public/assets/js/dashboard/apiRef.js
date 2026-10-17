@@ -90,11 +90,24 @@ const GROUPS = [
     ['GET', '/autostatus/recent', 'Recent automatic actions.', [['limit', 'number, optional', '']], null],
     ['GET', '/batching/settings', 'Message batching settings and the hard limits.', [], null, 'Off by default. When on, text messages from one person in a private chat are held briefly and delivered as one message.received event that carries a batch object.'],
     ['PUT', '/batching/settings', 'Change message batching settings.', [['enabled', 'true or false', ''], ['quietSeconds', 'number, optional', '2 to 15. Wait after the latest message.'], ['maxHoldSeconds', 'number, optional', '5 to 30. Longest wait from the first message. Not lower than quietSeconds.']], { enabled: true, quietSeconds: 4, maxHoldSeconds: 12 }],
+    ['GET', '/takeover/settings', 'Human takeover settings, the human-only list and the hard limits.', [], null, 'Off by default. When on, a chat goes quiet for the bot while you answer it yourself from your phone. Sends to a paused chat are refused with 409 (rule chat_paused); sends to a human-only number are refused with 409 (rule human_only).'],
+    ['PUT', '/takeover/settings', 'Change human takeover settings.', [['enabled', 'true or false', ''], ['pauseMinutes', 'number, optional', '5 to 1440.'], ['humanOnly', 'list of numbers, optional', 'Up to 200 numbers with country code. Replaces the list. Works even when enabled is false.']], { enabled: true, pauseMinutes: 120, humanOnly: ['254700000001'] }],
+    ['GET', '/takeover/paused', 'Chats that are paused now, with their end times.', [], null],
+    ['POST', '/takeover/pause', 'Pause one private chat by hand.', [['chatId', 'text', 'A number or a person ID. Not a group.'], ['minutes', 'number, optional', '5 to 1440. Default is the configured pause length.']], { chatId: '254700000000', minutes: 60 }, 'Refused with 409 while human takeover is off.'],
+    ['POST', '/takeover/resume', 'Resume one paused chat.', [['chatId', 'text', '']], { chatId: '254700000000' }],
     ['GET', '/health', 'Server health. Needs no key.', [], null],
   ] },
 ];
 
-const FALLBACK_EVENTS = ['message.received', 'message.status', 'message.reaction', 'message.deleted', 'message.edited', 'status.received', 'group.participants.update', 'group.updated', 'call.received', 'contact.updated', 'presence.update', 'status.auto_viewed', 'status.auto_liked'];
+// Every send that carries a message accepts ignorePause (human takeover). It is
+// for deliberate sends by the owner and is not for bots.
+const IGNORE_PAUSE = ['ignorePause', 'true or false, optional', 'Sends even to a paused chat or a human-only number. For deliberate sends by you, not for bots.'];
+for (const g of GROUPS) {
+  if (g.id !== 'send') continue;
+  for (const it of g.items) if (!/\/send\/(typing|read)$/.test(it[1])) it[3] = [...it[3], IGNORE_PAUSE];
+}
+
+const FALLBACK_EVENTS = ['message.received', 'message.status', 'message.reaction', 'message.deleted', 'message.edited', 'status.received', 'group.participants.update', 'group.updated', 'call.received', 'contact.updated', 'presence.update', 'status.auto_viewed', 'status.auto_liked', 'chat.paused', 'chat.resumed'];
 
 const METHOD_KIND = { GET: 'info', POST: 'success', PUT: 'warning', DELETE: 'danger' };
 

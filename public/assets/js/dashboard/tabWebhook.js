@@ -21,6 +21,8 @@ const EVENT_TEXT = {
   'presence.update': ['Presence updates', 'Typing and online changes. Sends a lot of events.'],
   'status.auto_viewed': ['Statuses viewed automatically', 'The auto status feature viewed a status.'],
   'status.auto_liked': ['Statuses liked automatically', 'The auto status feature liked a status.'],
+  'chat.paused': ['Chat paused', 'You replied from your phone, so the bot went quiet in that chat. Off by default.'],
+  'chat.resumed': ['Chat resumed', 'A paused chat is active again. Off by default.'],
 };
 
 function showSecret(title, label, value) {
