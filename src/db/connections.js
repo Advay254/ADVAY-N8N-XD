@@ -22,6 +22,7 @@ const C       = require('../safety/constants');
 const autoSettings = require('../autostatus/settings');
 const batchSettings = require('../batching/settings');
 const takeoverSettings = require('../takeover/settings');
+const historySettings  = require('../history/settings');
 
 const EVENT_TYPES = [
   'message.received', 'message.status', 'message.reaction', 'message.deleted',
@@ -42,7 +43,7 @@ const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{1,31}$/;
 const CREATE_LOCK_KEY = '7348291650318473';
 
 const COLS = `id, name, webhook_url, api_key_hash, phone_number, status, link_state,
-              linked_at, settings, auto_status, batching, takeover, created_at, updated_at`;
+              linked_at, settings, auto_status, batching, takeover, chat_history, created_at, updated_at`;
 
 // Messages from coded() are written for the caller and are safe to return.
 function coded(code, message, status) {
@@ -136,6 +137,7 @@ function mapRow(r) {
     autoStatus: autoSettings.normalize(r.auto_status),
     batching: batchSettings.normalize(r.batching),
     takeover: takeoverSettings.normalize(r.takeover),
+    chatHistory: historySettings.normalize(r.chat_history),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -402,6 +404,17 @@ async function updateTakeover(id, next) {
   return clean;
 }
 
+// Chat history settings (v1.5.3), same pattern.
+async function updateChatHistory(id, next) {
+  const clean = historySettings.normalize(next);
+  const res = await db.query('UPDATE gw_connections SET chat_history = $2::jsonb WHERE id = $1 RETURNING id', [id, JSON.stringify(clean)]);
+  if (!res.rows.length) return null;
+  const r = registry.rows.find(x => x.id === id);
+  if (r) r.chatHistory = clean;
+  invalidateRegistry();
+  return clean;
+}
+
 async function setStatus(id, status) {
   await db.query('UPDATE gw_connections SET status = $2, updated_at = now() WHERE id = $1', [id, status]);
 }
@@ -413,5 +426,5 @@ module.exports = {
   resolveByApiKey, resolveByName, peek, invalidateRegistry,
   listConnections, getConnection, createConnection, updateConnection,
   rotateApiKey, rotateWebhookSecret, getWebhookSecret, deleteConnection,
-  markLinked, markUnlinked, setStatus, updateAutoStatus, updateBatching, updateTakeover, sweepSecretCache,
+  markLinked, markUnlinked, setStatus, updateAutoStatus, updateBatching, updateTakeover, updateChatHistory, sweepSecretCache,
 };

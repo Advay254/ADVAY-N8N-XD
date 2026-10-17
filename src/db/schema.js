@@ -130,6 +130,23 @@ const STATEMENTS = [
      reason        TEXT,
      PRIMARY KEY (connection_id, chat_id)
    )`,
+
+  // v1.5.3: chat history. A new column with a safe default (empty means OFF) and
+  // one new table. Message text is stored encrypted. Rows are never older than 25
+  // hours (the retention sweep) and at most 12 per chat (trimmed on every write).
+  `ALTER TABLE gw_connections ADD COLUMN IF NOT EXISTS chat_history JSONB NOT NULL DEFAULT '{}'::jsonb`,
+  `CREATE TABLE IF NOT EXISTS gw_chat_history (
+     connection_id UUID NOT NULL REFERENCES gw_connections(id) ON DELETE CASCADE,
+     chat_key      TEXT NOT NULL,
+     message_id    TEXT NOT NULL,
+     at            TIMESTAMPTZ NOT NULL,
+     sender        TEXT NOT NULL,
+     type          TEXT NOT NULL,
+     text_enc      TEXT,
+     quoted_id     TEXT,
+     PRIMARY KEY (connection_id, message_id)
+   )`,
+  `CREATE INDEX IF NOT EXISTS gw_chat_history_chat_idx ON gw_chat_history (connection_id, chat_key, at)`,
 ];
 
 async function applySchema() {
