@@ -8,7 +8,7 @@ Many numbers, one gateway. Signed webhooks in, plain HTTP out, a safety engine i
 
 `Node` &nbsp;|&nbsp; `Express` &nbsp;|&nbsp; `Baileys 6.7.22` &nbsp;|&nbsp; `Postgres` &nbsp;|&nbsp; `Render`
 
-Version 1.5.1
+Version 1.5.2
 
 </div>
 
@@ -149,7 +149,7 @@ To call the API for a connection, send its key: `X-API-Key: <key>`. The key iden
 
 | Place | What it does |
 |---|---|
-| **Connections** | The list, and a detail page per connection with Overview, Webhook and keys, Activity, Conversations, Auto status and Danger zone tabs. The Conversations tab holds the Message batching card. |
+| **Connections** | The list, and a detail page per connection with Overview, Webhook and keys, Activity, Conversations, Auto status and Danger zone tabs. The Conversations tab holds the Message batching card, the Human takeover card and the list of paused chats. |
 | **Chats, Contacts, Groups, Status** | Act on one connection at a time, chosen with the switcher in the top bar (the choice is kept in the page address and in the browser). They show a button to the right place when no connection exists or the chosen one is not connected. |
 | **API reference** | Every route with copyable curl and n8n examples. |
 | **Safety guide** | Reads its numbers from the server. |
@@ -272,11 +272,11 @@ When a send cannot go out right now it is queued (bounded, per connection). A qu
 |---|---|---|
 | `200` | The action finished within about 25 seconds | The normal success body, for example `{ "success": true, "messageId": "..." }` |
 | `202` | It is still waiting after about 25 seconds, or the wait is clearly longer | `{ "success": true, "queued": true, "status": "queued", "queueId": "...", "rule": "...", "reason": "...", "estimatedWaitSeconds": 40 }`. The outcome arrives as a `send.completed` or `send.failed` webhook event. |
-| `409` | A cold message to this number is still waiting for a reply | `{ "success": false, "error": "...", "rule": "awaiting_reply" }` |
+| `409` | A cold message to this number is still waiting for a reply, or the chat is paused for a human, or the number is human-only | `{ "success": false, "error": "...", "rule": "awaiting_reply" }`, `chat_paused` (with `pausedUntil`) or `human_only` |
 | `429` with `Retry-After` | A daily limit is used up, the queue is full, a duplicate or bulk rule applies, or the connection is in a protected pause | `{ "success": false, "error": "...", "rule": "daily_message_limit", "retryAfterSeconds": 3600, "limit": 1500, "used": 1500 }` |
 | `422` | The number is not on WhatsApp, one request needs more than the daily limit allows, or an idempotency key was reused for a different request | `{ "success": false, "error": "...", "rule": "number_not_on_whatsapp" }` |
 
-Every `rule` value: `daily_message_limit`, `first_contact_daily_limit`, `group_cold_outreach_daily_limit`, `awaiting_reply`, `reaction_daily_limit`, `status_post_daily_limit`, `status_view_daily_limit`, `status_interaction_daily_limit`, `group_create_daily_limit`, `group_add_daily_limit`, `group_remove_daily_limit`, `number_check_hourly_limit`, `lookup_daily_limit`, `queue_full`, `duplicate_message`, `identical_bulk_message`, `number_not_on_whatsapp`, `protected_pause`, `idempotency_key_reused`, `invalid_idempotency_key`. In a `202` the `rule` explains the delay: `pacing`, `first_contact_pacing`, `queue_position`, `minute_message_limit`, `hourly_message_limit`, `number_check_hourly_limit`, `waiting_for_connection`, `health_slowdown`.
+Every `rule` value: `daily_message_limit`, `first_contact_daily_limit`, `group_cold_outreach_daily_limit`, `awaiting_reply`, `reaction_daily_limit`, `status_post_daily_limit`, `status_view_daily_limit`, `status_interaction_daily_limit`, `group_create_daily_limit`, `group_add_daily_limit`, `group_remove_daily_limit`, `number_check_hourly_limit`, `lookup_daily_limit`, `queue_full`, `duplicate_message`, `identical_bulk_message`, `number_not_on_whatsapp`, `protected_pause`, `chat_paused`, `human_only`, `idempotency_key_reused`, `invalid_idempotency_key`. In a `202` the `rule` explains the delay: `pacing`, `first_contact_pacing`, `queue_position`, `minute_message_limit`, `hourly_message_limit`, `number_check_hourly_limit`, `waiting_for_connection`, `health_slowdown`.
 
 ### Sending twice by accident
 
@@ -408,6 +408,8 @@ function verify(rawBody, headers, secret) {
 | `status.received` | Someone posted or deleted a status |
 | `status.auto_viewed` | The automatic feature viewed a status. Data: `statusKey`, `messageId`, `poster`, `posterPhone`, `postedAt`, `viewedAt`, `likeScheduled` (on by default) |
 | `status.auto_liked` | The automatic feature liked a status it had viewed. Data: `statusKey`, `messageId`, `poster`, `posterPhone`, `postedAt`, `viewedAt`, `likedAt` (on by default) |
+| `chat.paused` | Human takeover paused a chat because you replied from your phone, or a pause was started by hand. Data: `chatId`, `phone`, `pausedUntil`, `reason`. Off by default, for every connection |
+| `chat.resumed` | A paused chat is active again (it expired, was resumed by hand, or takeover was switched off). Data: `chatId`, `phone`, `reason`. Off by default, for every connection |
 | `group.participants.update` | Member added, removed, promoted or demoted |
 | `group.updated` | Group name, description or settings changed |
 | `call.received` | Incoming voice or video call |
@@ -490,6 +492,29 @@ The event is built exactly like a normal `message.received` event from the **las
 
 Each item also carries `quotedId` when that message quoted another. The other `message.received` fields (`sender`, `senderPhone`, `pushName`, `isGroup` and so on) are present as usual and are left out of the example for brevity.
 
+### Human takeover
+
+Optional and **off for every connection**. Switch it on in the dashboard (Connections, open a connection, Conversations tab, Human takeover card) or with `PUT /takeover/settings`. When you answer a private chat yourself from the phone, the bot should stop talking in that chat. With takeover on, a reply you send from your own phone pauses that chat for the configured time (default 120 minutes, allowed 5 to 1440). Each new reply of yours restarts the pause; a pause is never shortened, and never longer than 24 hours.
+
+**What counts as a human reply.** A message from your own number, in a private chat, that this gateway did not send itself, of a real content type (text, image, video, audio, document, sticker, location, contact, poll). Reactions, protocol messages (deletes, edits, receipts), status posts, messages older than 2 minutes (for example history that arrives after a reconnect), group chats and messages to your own number never start a pause. Messages sent through the gateway API never start a pause: the gateway remembers the id of every message it sends.
+
+**What a paused chat does.**
+
+- Your webhook receives **no event of any kind** for that chat: not queued, not replayed later. Whatever a person writes during the pause is never delivered. Messages are still saved in the short in-memory store.
+- Any batch waiting for that chat (see message batching) is discarded.
+- Sends to it are refused with `409` and `"rule": "chat_paused"`, with a plain message and the end time (`pausedUntil`). This is checked when the request arrives and again at the last second, after the typing delay and before the message goes out, so a bot reply that was already on its way when you answered is cancelled.
+- Sends that were already queued for the chat (`202`) fail with a `send.failed` event, rule `chat_paused`, when the pause starts. A cancelled send is never retried.
+- `ignorePause: true` on a send route lets one send through. It is meant for deliberate sends by the owner through the API, not for bots.
+- When the pause ends, or you resume the chat, the bot answers new messages again. Messages sent during the pause are not replayed.
+
+**Human-only numbers.** A list of up to 200 numbers (digits with country code) for which the bot never speaks. Your webhook gets no events from these chats and sends to them are refused with `409` and `"rule": "human_only"`. The list works even when takeover is switched off. `ignorePause: true` overrides the send refusal only; events are never delivered.
+
+**Events.** `chat.paused` and `chat.resumed` exist but are off by default for every connection, including existing ones, so nothing changes until you tick them in the Webhook and keys tab. Message events of a paused chat are never delivered, whatever the toggles.
+
+**Persistence.** Active pauses are saved in the table `gw_chat_pauses` and loaded again when the connection starts, so a redeploy keeps a pause active and it ends on time. A row is deleted when its pause ends, and no row is kept longer than 25 hours. The human-only list and the other settings are stored in the `takeover` column of `gw_connections`. Only the instance that holds the connection's lease evaluates pauses.
+
+**Not built: read on phone.** The optional "also pause when you read the chat on your phone" setting was not added. It needs a read signal that could be confirmed in the WhatsApp library source and by a test, and that was not possible, so it was skipped rather than guessed.
+
 ### `status.received` data
 
 ```json
@@ -535,6 +560,7 @@ The same list is available to the admin login at `GET /settings/retention` and i
 | Finished send summaries, queued sends | Memory | 25 hours, 30 minutes |
 | Automatic status schedule and actions | Memory and database (`gw_auto_status`, `gw_auto_actions`) | 25 hours |
 | Text messages held for batching | Memory only | At most 30 seconds (the hold ceiling) |
+| Human takeover pauses and ids of messages the gateway sent | Memory and database (`gw_chat_pauses`) | 25 hours at most; a row is removed as soon as its pause ends |
 | Short caches and counters (groups list, privacy setting, device list, decrypted secret, rate limits, login attempts) | Memory | 1 minute to 25 hours |
 
 **Declared exceptions**
@@ -569,6 +595,8 @@ Every send goes through the [safety engine](#8-ban-protection) and can answer `2
 | POST | `/send/read` | `chatId`, `messageId`, `participant?`. Explicit read receipt. |
 
 Media can be sent as a multipart upload (`file` field) or as JSON with a `url` field.
+
+Every send route that carries a message or reaction (everything except `/send/typing` and `/send/read`) also accepts an optional `ignorePause` (true or false). It lets the send through to a paused chat or a human-only number. It is for deliberate sends by the owner and is not for bots. See [Human takeover](#human-takeover).
 
 ### Chats
 
@@ -680,6 +708,18 @@ How it behaves:
 
 See [Message batching and the `batch` object](#message-batching-and-the-batch-object) for what it does.
 
+### Human takeover
+
+| Method | Endpoint | Notes |
+|---|---|---|
+| GET | `/takeover/settings` | Current settings (`enabled`, `pauseMinutes`, `humanOnly`) and the hard ceilings |
+| PUT | `/takeover/settings` | Any of the settings above; unknown keys and out-of-range values are refused with `400`. `humanOnly` replaces the whole list (up to 200 numbers) |
+| GET | `/takeover/paused` | Chats paused now: `chatId`, `phone`, `endsAt`, `updatedAt`, `reason` |
+| POST | `/takeover/pause` | `chatId`, `minutes?` (5 to 1440). Pauses one private chat by hand. `409` while takeover is off |
+| POST | `/takeover/resume` | `chatId`. Returns `{ "success": true, "resumed": true or false }` |
+
+See [Human takeover](#human-takeover) for what it does.
+
 ### Connection and delivery log
 
 | Method | Endpoint | Notes |
@@ -767,6 +807,7 @@ Take the number as you would save it with a country code, then delete the `+`. A
 
 | Version | Changes | Database |
 |---|---|---|
+| **1.5.2** | Optional human takeover per connection (off by default): a reply from your own phone pauses the bot in that chat, with a human-only number list, `409` refusals (`chat_paused`, `human_only`), `ignorePause` on send routes, `chat.paused` and `chat.resumed` events (off by default), a Human takeover card and a paused chats list in the Conversations tab, and `/takeover` routes. | New column `takeover` on `gw_connections` and new table `gw_chat_pauses` (both additive, created automatically). |
 | **1.5.1** | Optional message batching per connection (off by default): text messages from one person in a direct chat are combined into one `message.received` event with a `batch` object. New Conversations tab in the dashboard, `GET` and `PUT /batching/settings`. | New column `batching` on `gw_connections` (additive, default empty meaning off). No new table. |
 | **1.5.0** | Webhook delivery rules (404 and 410 drop at once, retry window of 0 to 5 minutes, oldest first replay with `delayed` and `ageSeconds`, delivery log at `GET /deliveries`). Central retention registry with an hourly sweep and `GET /settings/retention`. Cold outreach replaces first contact (saved contacts and chats are not cold, no second message until a reply, tighter cap for group-only numbers, `GET /safety/classify/:jid`). Idempotency keys on send routes. | None. New settings key `webhookRetryMinutes` inside the existing `settings` column. |
 | 1.4.1 | Voice notes: the gateway checks for Ogg Opus and sets the right mimetype, and refuses other voice note formats with a clear error. | None. |

@@ -100,6 +100,7 @@ function buildApp() {
   const safetyRouter   = require('./src/routes/safety');
   const autoStatusRouter = require('./src/routes/autostatus');
   const batchingRouter   = require('./src/routes/batching');
+  const takeoverRouter   = require('./src/routes/takeover');
 
   // Management of the connections themselves (admin login only). Mounted
   // before the mirrors; it only answers its own few paths and passes the rest on.
@@ -118,6 +119,7 @@ function buildApp() {
     ['deliveries', require('./src/routes/deliveries')],
     ['autostatus', autoStatusRouter],
     ['batching', batchingRouter],
+    ['takeover', takeoverRouter],
   ];
   // Send routes accept an Idempotency-Key (duplicate send protection, implemented once).
   const idempotent = require('./src/idempotency').middleware;
