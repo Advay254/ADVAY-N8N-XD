@@ -113,6 +113,23 @@ const STATEMENTS = [
   // default (empty means every setting at its default, which is OFF). Nothing
   // existing is changed.
   `ALTER TABLE gw_connections ADD COLUMN IF NOT EXISTS batching JSONB NOT NULL DEFAULT '{}'::jsonb`,
+
+  // v1.5.2: human takeover. A new column with a safe default (empty means every
+  // setting at its default, which is OFF; it also holds the human-only list) and
+  // one new table for the pauses, so a redeploy does not wake the bot in the
+  // middle of a human conversation. Nothing existing is changed.
+  `ALTER TABLE gw_connections ADD COLUMN IF NOT EXISTS takeover JSONB NOT NULL DEFAULT '{}'::jsonb`,
+
+  // created_at is when the row was last written (a new pause or an extension).
+  // Rows are deleted when the pause has ended, and always 25 hours after created_at.
+  `CREATE TABLE IF NOT EXISTS gw_chat_pauses (
+     connection_id UUID NOT NULL REFERENCES gw_connections(id) ON DELETE CASCADE,
+     chat_id       TEXT NOT NULL,
+     paused_until  TIMESTAMPTZ NOT NULL,
+     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+     reason        TEXT,
+     PRIMARY KEY (connection_id, chat_id)
+   )`,
 ];
 
 async function applySchema() {

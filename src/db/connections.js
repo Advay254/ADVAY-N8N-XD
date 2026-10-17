@@ -21,22 +21,28 @@ const C       = require('../safety/constants');
 
 const autoSettings = require('../autostatus/settings');
 const batchSettings = require('../batching/settings');
+const takeoverSettings = require('../takeover/settings');
 
 const EVENT_TYPES = [
   'message.received', 'message.status', 'message.reaction', 'message.deleted',
   'message.edited', 'status.received', 'group.participants.update', 'group.updated',
   'call.received', 'contact.updated', 'presence.update',
   'status.auto_viewed', 'status.auto_liked',
+  'chat.paused', 'chat.resumed',
 ];
 // Event types added after v1.2.0. A connection saved before they existed has
 // them switched on (default on) until its events list is saved again.
 const NEW_EVENTS = ['status.auto_viewed', 'status.auto_liked'];
-const NOISY_EVENTS = ['presence.update', 'contact.updated'];
+// Off by default for every connection. chat.paused and chat.resumed (v1.5.2) are
+// deliberately NOT in NEW_EVENTS, so a connection saved before they existed does
+// not get them switched on by the "events seen" rule: they stay off until a
+// person turns them on.
+const NOISY_EVENTS = ['presence.update', 'contact.updated', 'chat.paused', 'chat.resumed'];
 const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{1,31}$/;
 const CREATE_LOCK_KEY = '7348291650318473';
 
 const COLS = `id, name, webhook_url, api_key_hash, phone_number, status, link_state,
-              linked_at, settings, auto_status, batching, created_at, updated_at`;
+              linked_at, settings, auto_status, batching, takeover, created_at, updated_at`;
 
 // Messages from coded() are written for the caller and are safe to return.
 function coded(code, message, status) {
@@ -129,6 +135,7 @@ function mapRow(r) {
     settings: normalizeSettings(r.settings),
     autoStatus: autoSettings.normalize(r.auto_status),
     batching: batchSettings.normalize(r.batching),
+    takeover: takeoverSettings.normalize(r.takeover),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -382,6 +389,19 @@ async function updateBatching(id, next) {
   return clean;
 }
 
+// Human takeover settings (and the human-only list) live in their own column.
+// The in-memory registry row is updated at once so a change applies to the very
+// next message.
+async function updateTakeover(id, next) {
+  const clean = takeoverSettings.normalize(next);
+  const res = await db.query('UPDATE gw_connections SET takeover = $2::jsonb WHERE id = $1 RETURNING id', [id, JSON.stringify(clean)]);
+  if (!res.rows.length) return null;
+  const r = registry.rows.find(x => x.id === id);
+  if (r) r.takeover = clean;
+  invalidateRegistry();
+  return clean;
+}
+
 async function setStatus(id, status) {
   await db.query('UPDATE gw_connections SET status = $2, updated_at = now() WHERE id = $1', [id, status]);
 }
@@ -393,5 +413,5 @@ module.exports = {
   resolveByApiKey, resolveByName, peek, invalidateRegistry,
   listConnections, getConnection, createConnection, updateConnection,
   rotateApiKey, rotateWebhookSecret, getWebhookSecret, deleteConnection,
-  markLinked, markUnlinked, setStatus, updateAutoStatus, updateBatching, sweepSecretCache,
+  markLinked, markUnlinked, setStatus, updateAutoStatus, updateBatching, updateTakeover, sweepSecretCache,
 };
