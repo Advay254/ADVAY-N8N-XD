@@ -39,15 +39,21 @@ async function mediaBuffer(req, body) {
 
 // Refuses early (daily limit used up, paused, queue full, duplicate) before a
 // file is downloaded for nothing.
-const early = (req, to) => safety.precheck(req.connId, { action: 'message', to });
+const early = (req, to, ignorePause) => safety.precheck(req.connId, { action: 'message', to, ignorePause });
+
+// Human takeover: a chat paused for the human (or a number on the human-only
+// list) refuses bot sends with 409. ignorePause is for deliberate sends by the
+// owner through the API and is not for bots.
+const pauseFlag = (b) => V.bool(b.ignorePause, 'ignorePause');
 
 router.post('/text', checkConnection, route('POST /send/text', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
+  const ignorePause = pauseFlag(b);
   const text = V.text(b.text, 'text', { max: 20000 });
   const qid = optQuotedId(b);
   await dispatch(req, res, {
-    action: 'message', to, fingerprint: fingerprint('text', text), typingChars: text.length,
+    action: 'message', to, ignorePause, fingerprint: fingerprint('text', text), typingChars: text.length,
     run: (sock) => sock.sendMessage(to, { text }, quoted(to, qid, req.connId)),
   });
 }));
@@ -55,13 +61,14 @@ router.post('/text', checkConnection, route('POST /send/text', async (req, res) 
 router.post('/image', checkConnection, uploadSingleFile, route('POST /send/image', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
+  const ignorePause = pauseFlag(b);
   const caption = V.text(b.caption, 'caption', { max: 2048, required: false }) || '';
   const viewOnce = V.bool(b.viewOnce, 'viewOnce');
   const qid = optQuotedId(b);
-  early(req, to);
+  early(req, to, ignorePause);
   const { buffer } = await mediaBuffer(req, b);
   await dispatch(req, res, {
-    action: 'message', to, fingerprint: fingerprint('image', caption, buffer),
+    action: 'message', to, ignorePause, fingerprint: fingerprint('image', caption, buffer),
     run: (sock) => sock.sendMessage(to, { image: buffer, caption, viewOnce }, quoted(to, qid, req.connId)),
   });
 }));
@@ -69,13 +76,14 @@ router.post('/image', checkConnection, uploadSingleFile, route('POST /send/image
 router.post('/video', checkConnection, uploadSingleFile, route('POST /send/video', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
+  const ignorePause = pauseFlag(b);
   const caption = V.text(b.caption, 'caption', { max: 2048, required: false }) || '';
   const viewOnce = V.bool(b.viewOnce, 'viewOnce');
   const qid = optQuotedId(b);
-  early(req, to);
+  early(req, to, ignorePause);
   const { buffer } = await mediaBuffer(req, b);
   await dispatch(req, res, {
-    action: 'message', to, fingerprint: fingerprint('video', caption, buffer),
+    action: 'message', to, ignorePause, fingerprint: fingerprint('video', caption, buffer),
     run: (sock) => sock.sendMessage(to, { video: buffer, caption, viewOnce }, quoted(to, qid, req.connId)),
   });
 }));
@@ -83,14 +91,15 @@ router.post('/video', checkConnection, uploadSingleFile, route('POST /send/video
 router.post('/audio', checkConnection, uploadSingleFile, route('POST /send/audio', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
+  const ignorePause = pauseFlag(b);
   const ptt = V.bool(b.ptt, 'ptt');
   const qid = optQuotedId(b);
-  early(req, to);
+  early(req, to, ignorePause);
   const media = await mediaBuffer(req, b);
   // A voice note (ptt) must be Ogg Opus or WhatsApp accepts it and never shows it.
   const audio = prepareAudio(media.buffer, media.mimetype, ptt);
   await dispatch(req, res, {
-    action: 'message', to, fingerprint: fingerprint('audio', audio.buffer),
+    action: 'message', to, ignorePause, fingerprint: fingerprint('audio', audio.buffer),
     run: (sock) => sock.sendMessage(to, { audio: audio.buffer, mimetype: audio.mimetype, ptt: audio.ptt }, quoted(to, qid, req.connId)),
   });
 }));
@@ -98,14 +107,15 @@ router.post('/audio', checkConnection, uploadSingleFile, route('POST /send/audio
 router.post('/document', checkConnection, uploadSingleFile, route('POST /send/document', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
+  const ignorePause = pauseFlag(b);
   const caption = V.text(b.caption, 'caption', { max: 2048, required: false }) || '';
   const requestedMime = V.mimetype(b.mimetype);
   const qid = optQuotedId(b);
-  early(req, to);
+  early(req, to, ignorePause);
   const media = await mediaBuffer(req, b);
   const fileName = V.fileName(b.filename || media.name, 'filename');
   await dispatch(req, res, {
-    action: 'message', to, fingerprint: fingerprint('document', caption, fileName, media.buffer),
+    action: 'message', to, ignorePause, fingerprint: fingerprint('document', caption, fileName, media.buffer),
     run: (sock) => sock.sendMessage(to, {
       document: media.buffer,
       fileName,
@@ -118,13 +128,14 @@ router.post('/document', checkConnection, uploadSingleFile, route('POST /send/do
 router.post('/reaction', checkConnection, route('POST /send/reaction', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
+  const ignorePause = pauseFlag(b);
   const messageId = V.messageId(b.messageId);
   if (b.emoji === undefined) throw new V.ValidationError('`emoji` is required.');
   const emoji = V.emoji(b.emoji, 'emoji', { allowEmpty: true });
   const stored = getMessage(to, messageId, req.connId);
   const msgKey = stored?.key || { remoteJid: to, id: messageId, fromMe: false };
   await dispatch(req, res, {
-    action: 'reaction', to,
+    action: 'reaction', to, ignorePause,
     run: (sock) => sock.sendMessage(to, { react: { text: emoji, key: msgKey } }),
   });
 }));
@@ -132,13 +143,14 @@ router.post('/reaction', checkConnection, route('POST /send/reaction', async (re
 router.post('/location', checkConnection, route('POST /send/location', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
+  const ignorePause = pauseFlag(b);
   const latitude  = V.float(b.latitude,  'latitude',  { min: -90,  max: 90 });
   const longitude = V.float(b.longitude, 'longitude', { min: -180, max: 180 });
   const name    = V.line(b.name,    'name',    { max: 256, required: false }) || '';
   const address = V.line(b.address, 'address', { max: 512, required: false }) || '';
   const qid = optQuotedId(b);
   await dispatch(req, res, {
-    action: 'message', to, fingerprint: fingerprint('location', latitude, longitude, name, address),
+    action: 'message', to, ignorePause, fingerprint: fingerprint('location', latitude, longitude, name, address),
     run: (sock) => sock.sendMessage(to,
       { location: { degreesLatitude: latitude, degreesLongitude: longitude, name, address } },
       quoted(to, qid, req.connId)),
@@ -148,6 +160,7 @@ router.post('/location', checkConnection, route('POST /send/location', async (re
 router.post('/contact', checkConnection, route('POST /send/contact', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
+  const ignorePause = pauseFlag(b);
   const displayName = V.line(b.contactName, 'contactName', { max: 100 });
   const phone = V.phone(b.contactPhone, 'contactPhone');
   // Every value placed in the vCard is stripped of line breaks and control
@@ -156,7 +169,7 @@ router.post('/contact', checkConnection, route('POST /send/contact', async (req,
   const vcard = ['BEGIN:VCARD', 'VERSION:3.0', `FN:${fn}`, `TEL;type=CELL;type=VOICE;waid=${phone}:+${phone}`, 'END:VCARD'].join('\n');
   const qid = optQuotedId(b);
   await dispatch(req, res, {
-    action: 'message', to, fingerprint: fingerprint('contact', displayName, phone),
+    action: 'message', to, ignorePause, fingerprint: fingerprint('contact', displayName, phone),
     run: (sock) => sock.sendMessage(to,
       { contacts: { displayName, contacts: [{ vcard }] } },
       quoted(to, qid, req.connId)),
@@ -166,12 +179,13 @@ router.post('/contact', checkConnection, route('POST /send/contact', async (req,
 router.post('/poll', checkConnection, route('POST /send/poll', async (req, res) => {
   const b = V.bodyOf(req);
   const to = V.jid(b.to, 'to');
+  const ignorePause = pauseFlag(b);
   const question = V.line(b.question, 'question', { max: 255 });
   const options = V.array(b.options, 'options', { min: 2, max: 12, item: (v, n) => V.line(v, n, { max: 100 }) });
   const multiSelect = V.bool(b.multiSelect, 'multiSelect');
   // Polls count as messages.
   await dispatch(req, res, {
-    action: 'message', to, fingerprint: fingerprint('poll', question, ...options),
+    action: 'message', to, ignorePause, fingerprint: fingerprint('poll', question, ...options),
     run: (sock) => sock.sendMessage(to, { poll: { name: question, values: options, selectableCount: multiSelect ? options.length : 1 } }),
   });
 }));
