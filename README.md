@@ -8,7 +8,7 @@ Many numbers, one gateway. Signed webhooks in, plain HTTP out, a safety engine i
 
 `Node` &nbsp;|&nbsp; `Express` &nbsp;|&nbsp; `Baileys 6.7.22` &nbsp;|&nbsp; `Postgres` &nbsp;|&nbsp; `Render`
 
-Version 1.5.2
+Version 1.5.3
 
 </div>
 
@@ -149,7 +149,7 @@ To call the API for a connection, send its key: `X-API-Key: <key>`. The key iden
 
 | Place | What it does |
 |---|---|
-| **Connections** | The list, and a detail page per connection with Overview, Webhook and keys, Activity, Conversations, Auto status and Danger zone tabs. The Conversations tab holds the Message batching card, the Human takeover card and the list of paused chats. |
+| **Connections** | The list, and a detail page per connection with Overview, Webhook and keys, Activity, Conversations, Auto status and Danger zone tabs. The Conversations tab holds the Message batching card, the Human takeover card, the list of paused chats and the Chat history card. |
 | **Chats, Contacts, Groups, Status** | Act on one connection at a time, chosen with the switcher in the top bar (the choice is kept in the page address and in the browser). They show a button to the right place when no connection exists or the chosen one is not connected. |
 | **API reference** | Every route with copyable curl and n8n examples. |
 | **Safety guide** | Reads its numbers from the server. |
@@ -515,6 +515,48 @@ Optional and **off for every connection**. Switch it on in the dashboard (Connec
 
 **Not built: read on phone.** The optional "also pause when you read the chat on your phone" setting was not added. It needs a read signal that could be confirmed in the WhatsApp library source and by a test, and that was not possible, so it was skipped rather than guessed.
 
+### Chat history
+
+Optional and **off for every connection**, so nothing is stored until you switch it on (dashboard: Connections, open a connection, Conversations tab, Chat history card, or `PUT /history/settings`). The gateway keeps a short rolling record of the recent messages of each personal chat, and your n8n AI agent can read it through `GET /history` as a tool when it needs to remember what was said before. It is never pushed into webhook events.
+
+**What is stored.**
+
+- Only personal (one to one) chats. Never group chats, status updates, broadcast lists, channels, the connection's own number, or numbers on the human-only list.
+- Per message: the chat, the message id, the time, who sent it, the type, the text and the id of a quoted message. Who sent it is `contact` (the other person), `bot` (sent through the gateway) or `owner` (typed by a person on the phone or another linked device).
+- Text only. For an image, video, audio, document, sticker, location, contact or poll the type is stored with the caption or title if there is one, never the file, media keys or links. Text is cut to 2000 characters.
+- The text is encrypted at rest (AES-256-GCM, the same application encryption as the rest of the gateway, bound to the connection id and message id), so a database dump holds no readable message text.
+- At most **12 messages per chat**, nothing older than **25 hours**. The chat is stored under the phone number digits when they are known, otherwise under the lid form, and a lookup finds it whichever form WhatsApp used.
+- Storing never waits for anything: it is a background write. Messages that arrive while a chat is paused by human takeover, or are held by batching, are stored normally. If the database is unavailable the write is dropped. Edits update the stored text, and a message deleted for everyone is removed. A message is stored once by its id, so the echo of a gateway send never creates a duplicate and stays `bot`.
+
+**Reading it.** `GET /history?chat=254700000000&limit=12` (a phone number or a personal WhatsApp id; limit 1 to 12). It does not count against the safety limits.
+
+```json
+{
+  "success": true, "found": true, "chat": "254700000000", "count": 2,
+  "messages": [
+    { "id": "MSG1", "at": "2026-10-17T09:00:00.000Z", "timestamp": 1760691600000, "ageSeconds": 300,
+      "from": "contact", "direction": "in", "type": "text", "text": "Is the room available?", "quotedId": null },
+    { "id": "MSG2", "at": "2026-10-17T09:01:00.000Z", "timestamp": 1760691660000, "ageSeconds": 240,
+      "from": "bot", "direction": "out", "type": "text", "text": "Yes, it is.", "quotedId": "MSG1" }
+  ]
+}
+```
+
+When there is nothing, the answer is still `200`, so an agent can read it:
+
+```json
+{ "success": true, "found": false, "chat": "254700000000", "count": 0, "messages": [],
+  "note": "No messages recorded with this number. You have either never talked to them, or the last conversation is older than 25 hours." }
+```
+
+The same shape is returned, with a different note, when chat history is switched off for the connection or the number is on the human-only list. A group id, a status, a broadcast list, a channel or the connection's own number answers `400`.
+
+**As an n8n tool.** Add an HTTP Request Tool to your AI agent: method `GET`, URL `https://YOUR-SERVER/history`, header `X-API-Key: YOUR_API_KEY`, and one query parameter `chat` that the agent fills in with the phone number. Describe the tool as "Reads the last 12 messages of a personal chat, from the contact, the bot or the owner."
+
+**Deleting.** `DELETE /history?chat=254700000000` removes one chat, `DELETE /history` removes everything stored for the connection. Switching the feature off deletes the connection's stored history at once, and a connection that is deleted or logged out loses its history too.
+
+**Retention.** The table `gw_chat_history` is in the retention registry (25 hours, 12 per chat) and the hourly sweep deletes expired rows. A chat that is read also has its expired rows removed first.
+
 ### `status.received` data
 
 ```json
@@ -560,6 +602,7 @@ The same list is available to the admin login at `GET /settings/retention` and i
 | Finished send summaries, queued sends | Memory | 25 hours, 30 minutes |
 | Automatic status schedule and actions | Memory and database (`gw_auto_status`, `gw_auto_actions`) | 25 hours |
 | Text messages held for batching | Memory only | At most 30 seconds (the hold ceiling) |
+| Recent chat messages, text encrypted, at most 12 per chat (only when switched on) | Database (`gw_chat_history`) and a memory write queue | 25 hours at most; the queue holds a message for about a second |
 | Human takeover pauses and ids of messages the gateway sent | Memory and database (`gw_chat_pauses`) | 25 hours at most; a row is removed as soon as its pause ends |
 | Short caches and counters (groups list, privacy setting, device list, decrypted secret, rate limits, login attempts) | Memory | 1 minute to 25 hours |
 
@@ -720,6 +763,17 @@ See [Message batching and the `batch` object](#message-batching-and-the-batch-ob
 
 See [Human takeover](#human-takeover) for what it does.
 
+### Chat history
+
+| Method | Endpoint | Notes |
+|---|---|---|
+| GET | `/history?chat=...&limit=...` | The last messages of one personal chat, oldest first. `chat` is a phone number or a personal WhatsApp id, `limit` 1 to 12. `found: false` with a note when there is nothing, when the feature is off or the number is human only. `400` for a group or the own number |
+| DELETE | `/history?chat=...` | Deletes the stored history of one chat. Without `chat` it deletes everything stored for the connection |
+| GET | `/history/settings` | The switch (`enabled`), the hard limits and how many chats and messages are stored now |
+| PUT | `/history/settings` | `enabled`. Switching off deletes the stored history at once |
+
+See [Chat history](#chat-history) for what it does.
+
 ### Connection and delivery log
 
 | Method | Endpoint | Notes |
@@ -807,6 +861,7 @@ Take the number as you would save it with a country code, then delete the `+`. A
 
 | Version | Changes | Database |
 |---|---|---|
+| **1.5.3** | Optional chat history per connection (off by default): the last 12 messages of each personal chat are kept for 25 hours, text encrypted, and read through `GET /history` (for example as an n8n AI agent tool). `DELETE /history`, `GET` and `PUT /history/settings`, and a Chat history card in the Conversations tab. | New column `chat_history` on `gw_connections` and new table `gw_chat_history` (both additive, created automatically). |
 | **1.5.2** | Optional human takeover per connection (off by default): a reply from your own phone pauses the bot in that chat, with a human-only number list, `409` refusals (`chat_paused`, `human_only`), `ignorePause` on send routes, `chat.paused` and `chat.resumed` events (off by default), a Human takeover card and a paused chats list in the Conversations tab, and `/takeover` routes. Fix: failed or skipped status views no longer count toward the daily status view limit. | New column `takeover` on `gw_connections` and new table `gw_chat_pauses` (both additive, created automatically). |
 | **1.5.1** | Optional message batching per connection (off by default): text messages from one person in a direct chat are combined into one `message.received` event with a `batch` object. New Conversations tab in the dashboard, `GET` and `PUT /batching/settings`. | New column `batching` on `gw_connections` (additive, default empty meaning off). No new table. |
 | **1.5.0** | Webhook delivery rules (404 and 410 drop at once, retry window of 0 to 5 minutes, oldest first replay with `delayed` and `ageSeconds`, delivery log at `GET /deliveries`). Central retention registry with an hourly sweep and `GET /settings/retention`. Cold outreach replaces first contact (saved contacts and chats are not cold, no second message until a reply, tighter cap for group-only numbers, `GET /safety/classify/:jid`). Idempotency keys on send routes. | None. New settings key `webhookRetryMinutes` inside the existing `settings` column. |
