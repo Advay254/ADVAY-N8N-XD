@@ -108,6 +108,11 @@ const STATEMENTS = [
    )`,
 
   `CREATE INDEX IF NOT EXISTS gw_auto_actions_at_idx ON gw_auto_actions (connection_id, at)`,
+
+  // v1.5.1: optional message batching, per connection. A new column with a safe
+  // default (empty means every setting at its default, which is OFF). Nothing
+  // existing is changed.
+  `ALTER TABLE gw_connections ADD COLUMN IF NOT EXISTS batching JSONB NOT NULL DEFAULT '{}'::jsonb`,
 ];
 
 async function applySchema() {
