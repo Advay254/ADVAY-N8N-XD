@@ -61,7 +61,7 @@ function readReceipts(connId, entry) {
 function submitView(connId) {
   return async (item, guard) => {
     const job = safety.submit(connId, {
-      action: 'statusView', noHealth: true, background: true, priority: 4,
+      action: 'statusView', noHealth: true, refundOnFail: true, background: true, priority: 4,
       run: async (sock) => {
         guard();   // checked again right before the view is sent
         return sock.explicit.readMessages([{ remoteJid: STATUS_JID, id: item.id, fromMe: false, participant: item.poster }]);
