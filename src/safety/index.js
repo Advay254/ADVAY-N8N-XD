@@ -855,6 +855,7 @@ class Engine {
     job.state = 'running';
     const spec = job.spec;
     let sock = null;
+    let counted = null;   // what this attempt added to the usage counters, so it can be given back
     try {
       sock = provider.getSock(this.connId);
       if (!sock) throw Object.assign(new Error('WhatsApp not connected.'), { statusCode: 503, expose: true });
@@ -881,6 +882,7 @@ class Engine {
       // Counted when the send starts.
       const now = Date.now();
       for (const { bucket, n } of this.bucketsFor(spec, job.cls, job.groupCold)) for (let i = 0; i < n; i++) this.usage[bucket].push(now);
+      counted = { at: now, buckets: this.bucketsFor(spec, job.cls, job.groupCold) };
       if (spec.action === 'message' && job.cls === 'first') {
         job.coldRecord = { at: now, replied: false };
         this.fcTargets.set(jids.bare(spec.to), job.coldRecord);
@@ -895,9 +897,8 @@ class Engine {
       // send is cancelled, never retried, and no longer counts against the limits.
       const stop = this.takeoverRefusal(spec, Date.now());
       if (stop) {
-        for (const { bucket, n } of this.bucketsFor(spec, job.cls, job.groupCold)) {
-          for (let i = 0; i < n; i++) { const k = this.usage[bucket].lastIndexOf(now); if (k !== -1) this.usage[bucket].splice(k, 1); }
-        }
+        this.giveBack(counted);
+        counted = null;
         throw stop;
       }
 
@@ -909,10 +910,27 @@ class Engine {
       if (!spec.noHealth) this.recordOutcome(true);
       if (spec.action === 'message') store.addActivity(this.connId, 'message_sent', { to: spec.to, queueId: job.id, class: job.cls });
     } catch (err) {
+      // An attempt that never reached WhatsApp must not use up the daily limit. The
+      // auto status feature skips an item from inside the send (it was deleted, the
+      // window closed, the feature was switched off), and a status view that fails
+      // sent nothing; both used to stay counted, which made the "views today" figure
+      // climb far above the real number and block real views.
+      if (counted && ((err && err.autoSkip) || spec.refundOnFail)) {
+        this.giveBack(counted);
+        this.dirty = true;
+      }
       // A cold message that did not go out leaves no "awaiting a reply" record.
       if (job.coldRecord) { const k = jids.bare(spec.to); if (this.fcTargets.get(k) === job.coldRecord) this.fcTargets.delete(k); }
       if (!(err && err.safety) && !spec.noHealth && countsAsFailure(err)) this.recordOutcome(false);
       this.finish(job, 'failed', undefined, err);
+    }
+  }
+
+  // Removes the usage entries one attempt added (see execute).
+  giveBack(counted) {
+    if (!counted) return;
+    for (const { bucket, n } of counted.buckets) {
+      for (let i = 0; i < n; i++) { const k = this.usage[bucket].lastIndexOf(counted.at); if (k !== -1) this.usage[bucket].splice(k, 1); }
     }
   }
 
