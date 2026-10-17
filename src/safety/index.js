@@ -484,6 +484,36 @@ class Engine {
     while (this.exists.size > C.EXISTS_CACHE_MAX) this.exists.delete(this.exists.keys().next().value);
   }
 
+  // ── Human takeover (v1.5.2) ─────────────────────────────────────────
+  // A message or reaction to a chat that is paused for the human (or whose number
+  // is on the human-only list) is refused with the rule chat_paused or
+  // human_only. ignorePause (a deliberate send by the owner) skips the check.
+  takeoverRefusal(spec, now = Date.now()) {
+    if (!spec || spec.ignorePause || !spec.to || (spec.action !== 'message' && spec.action !== 'reaction')) return null;
+    const r = require('../takeover').refusalFor(this.connId, spec.to, now);
+    if (!r) return null;
+    return new SafetyRejection({
+      status: 409, rule: r.rule, message: r.message,
+      retryAfterMs: r.until ? Math.max(0, r.until - now) : 0,
+      details: r.until ? { pausedUntil: new Date(r.until).toISOString() } : {},
+    });
+  }
+
+  // Fails the sends that are still waiting for a chat, at the moment its pause starts.
+  cancelQueuedFor(forms) {
+    const want = new Set(forms.map(f => jids.bare(f)));
+    const now = Date.now();
+    let n = 0;
+    for (const lane of Object.values(this.lanes)) {
+      for (const job of lane.jobs.slice()) {
+        if (!job.spec.to || !want.has(jids.bare(job.spec.to))) continue;
+        const err = this.takeoverRefusal(job.spec, now);
+        if (err) { this.failJob(lane, job, err); n++; }
+      }
+    }
+    return n;
+  }
+
   // ── Admission (synchronous checks) ──────────────────────────────────
   pendingCount(bucket) { return this.pending[bucket] || 0; }
   queuedTotal() { return this.lanes.send.jobs.length + this.lanes.lookup.jobs.length; }
@@ -503,6 +533,8 @@ class Engine {
     if (!def) throw new Error(`Unknown safety action "${spec.action}".`);
     const now = Date.now();
     this.assertActive(now);
+    const paused = this.takeoverRefusal(spec, now);
+    if (paused) throw paused;
     const limits = this.limits(now);
     const cls = spec.action === 'message' ? this.classify(spec.to, now) : null;
     const groupCold = cls === 'first' && this.isGroupSeen(spec.to, now);
@@ -678,6 +710,8 @@ class Engine {
     if (this.pause && this.pause.until > now) {
       throw new SafetyRejection({ status: 429, rule: 'protected_pause', message: `Sending is paused to protect this number: ${this.pause.reason}`, retryAfterMs: this.pause.until - now });
     }
+    const takeoverStop = this.takeoverRefusal(spec, now);
+    if (takeoverStop) throw takeoverStop;
     if (now - job.createdAt > C.QUEUE_ITEM_TTL_MS) {
       throw new SafetyRejection({ status: 504, rule: 'queue_expired', message: 'The send waited in the queue too long and was dropped.' });
     }
@@ -856,7 +890,21 @@ class Engine {
 
       if (spec.typingChars > 0) await this.typing(sock, spec.to, spec.typingChars);
 
+      // The last moment before the message is handed to WhatsApp: a person may
+      // have replied from the phone while this send was waiting or "typing". The
+      // send is cancelled, never retried, and no longer counts against the limits.
+      const stop = this.takeoverRefusal(spec, Date.now());
+      if (stop) {
+        for (const { bucket, n } of this.bucketsFor(spec, job.cls, job.groupCold)) {
+          for (let i = 0; i < n; i++) { const k = this.usage[bucket].lastIndexOf(now); if (k !== -1) this.usage[bucket].splice(k, 1); }
+        }
+        throw stop;
+      }
+
       const result = await spec.run(sock);
+      // The id of every message this gateway sends is remembered, so it is never
+      // mistaken for a reply typed by a person on the phone.
+      try { require('../takeover').noteOwnSent(this.connId, spec.pickId ? spec.pickId(result) : result && result.key && result.key.id); } catch { /* never breaks a send */ }
       this.finish(job, 'sent', result);
       if (!spec.noHealth) this.recordOutcome(true);
       if (spec.action === 'message') store.addActivity(this.connId, 'message_sent', { to: spec.to, queueId: job.id, class: job.cls });
@@ -1102,6 +1150,9 @@ function getJob(connId, queueId) {
 // Pause check for actions that are not individually limited.
 function guard(connId) { get(connId).assertActive(); }
 
+// Human takeover: fails the queued sends for a chat that has just been paused.
+function cancelQueued(connId, forms) { const e = engines.get(connId); return e ? e.cancelQueuedFor(forms) : 0; }
+
 function noteInbound(connId, forms, ts) { get(connId).noteInbound(forms, ts); }
 function noteKnown(connId, jid, ts) { get(connId).noteKnown(jid, ts); }
 function noteGroupSeen(connId, forms, ts) { get(connId).noteGroupSeen(forms, ts); }
@@ -1242,6 +1293,10 @@ function describeConstants() {
       likesPerDay: C.AUTO_STATUS.likesPerDay,
       likeDelaySeconds: C.AUTO_STATUS.likeDelayMs.map(x => x / 1000),
     },
+    takeover: {
+      pauseMinutesDefault: C.TAKEOVER.pauseDefaultMin, pauseMinutesMin: C.TAKEOVER.pauseMinMin, pauseMinutesMax: C.TAKEOVER.pauseMaxMin,
+      humanOnlyMax: C.TAKEOVER.humanOnlyMax, rules: ['chat_paused', 'human_only'],
+    },
     requestWaitSeconds: C.HTTP_MAX_WAIT_MS / 1000,
     queueItemTtlMinutes: C.QUEUE_ITEM_TTL_MS / 60000,
     numberExistsCacheDays: C.EXISTS_CACHE_MS / C.DAY,
@@ -1255,7 +1310,7 @@ function describeConstants() {
 module.exports = {
   SafetyRejection, configure, attach, drop, submit, precheck, waitFor, queuedInfo, getJob,
   guard, noteInbound, noteKnown, noteGroupSeen, explain, noteDisconnect, noteConnected, onFreshLink, isConnectBlocked,
-  knownJids, cachedExists, cacheExists, pruneAll, describe, describeConstants, flushAll, autoState,
+  knownJids, cachedExists, cacheExists, pruneAll, describe, describeConstants, flushAll, autoState, cancelQueued,
   // exposed for tests
   _internals: { Engine, get, computeLimits, stageFor, ACTIONS, BUCKETS, fitsAt, countWithin, engines },
 };

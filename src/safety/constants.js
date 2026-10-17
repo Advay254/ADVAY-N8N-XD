@@ -150,6 +150,22 @@ const BATCHING = Object.freeze({
   unfinishedFactor: 1.5,       // wait this many times the quiet time after an unfinished one
 });
 
+// ── Human takeover (v1.5.2) ───────────────────────────────────────────
+// Optional, per connection, off by default. When the owner replies to a person
+// from the phone (or another linked device), that chat belongs to the human for
+// a while. A connection's own pause length can only move inside these limits;
+// the 24 hour ceiling cannot be raised by a setting.
+const TAKEOVER = Object.freeze({
+  pauseDefaultMin:  120,           // pause after the last human reply
+  pauseMinMin:      5,
+  pauseMaxMin:      24 * 60,       // ceiling: 24 hours
+  humanOnlyMax:     200,           // numbers on the human-only list
+  replyMaxAgeMs:    2 * 60_000,    // a message older than this never starts a pause (history sync, offline catch-up)
+  appendGraceMs:    2_000,         // an outgoing "append" message waits this long so the echo of our own send is recognised first
+  ownIdsMax:        5_000,         // ids of messages this gateway sent itself, per connection (kept 25 hours at most)
+  maxPausesPerConn: 2_000,         // pauses held in memory per connection
+});
+
 // ── Reconnecting ──────────────────────────────────────────────────────
 const RECONNECT = Object.freeze({
   baseMs:     5_000,
@@ -213,5 +229,5 @@ module.exports = Object.freeze({
   DUPLICATE_WINDOW_MS, BULK_WINDOW_MS, BULK_MAX_RECIPIENTS,
   HTTP_MAX_WAIT_MS, QUEUE_ITEM_TTL_MS, NOT_CONNECTED_RETRY_MS,
   EXISTS_CACHE_MS, EXISTS_NEGATIVE_CACHE_MS, EXISTS_CACHE_MAX, GROUPS_CACHE_MS,
-  HEALTH, RECONNECT, WEBHOOK, RETENTION, BOUNDS, PERSIST_EVERY_MS, AUTO_STATUS, BATCHING, EVENT_RETENTION_MS, MEDIA_KEEP_MS,
+  HEALTH, RECONNECT, WEBHOOK, RETENTION, BOUNDS, PERSIST_EVERY_MS, AUTO_STATUS, BATCHING, TAKEOVER, EVENT_RETENTION_MS, MEDIA_KEEP_MS,
 });
