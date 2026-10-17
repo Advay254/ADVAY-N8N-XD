@@ -8,7 +8,7 @@ Many numbers, one gateway. Signed webhooks in, plain HTTP out, a safety engine i
 
 `Node` &nbsp;|&nbsp; `Express` &nbsp;|&nbsp; `Baileys 6.7.22` &nbsp;|&nbsp; `Postgres` &nbsp;|&nbsp; `Render`
 
-Version 1.5.0
+Version 1.5.1
 
 </div>
 
@@ -149,7 +149,7 @@ To call the API for a connection, send its key: `X-API-Key: <key>`. The key iden
 
 | Place | What it does |
 |---|---|
-| **Connections** | The list, and a detail page per connection with Overview, Webhook and keys, Activity, Auto status and Danger zone tabs. |
+| **Connections** | The list, and a detail page per connection with Overview, Webhook and keys, Activity, Conversations, Auto status and Danger zone tabs. The Conversations tab holds the Message batching card. |
 | **Chats, Contacts, Groups, Status** | Act on one connection at a time, chosen with the switcher in the top bar (the choice is kept in the page address and in the browser). They show a button to the right place when no connection exists or the chosen one is not connected. |
 | **API reference** | Every route with copyable curl and n8n examples. |
 | **Safety guide** | Reads its numbers from the server. |
@@ -442,6 +442,54 @@ The system events (`send.completed`, `send.failed`, `connection.paused`, `connec
 
 When WhatsApp identifies a person by a `lid` instead of a phone number, `senderPhone` and `chatPhone` carry the real phone number where it can be determined, and `senderLid` carries the lid. `type` is the real content type (`text`, `image`, `video`, `audio`, `document`, `sticker`, `location`, `contact`, `poll`, `reaction`, `protocol` and so on). Encryption housekeeping keys are never reported as the type.
 
+### Message batching and the `batch` object
+
+Optional and **off for every connection**. Switch it on in the dashboard (Connections, open a connection, Conversations tab, Message batching card) or with `PUT /batching/settings`. People often send several short messages in a row ("hi", "I need help", "with my order"). With batching on, the gateway waits until the person has finished and sends your webhook **one** `message.received` event with everything combined. It only changes when your workflow is told: replies are never delayed, and the safety engine and the message store still see every message at once.
+
+| Setting | Default | Range |
+|---|---|---|
+| `enabled` | off | on or off |
+| `quietSeconds` | 4 | 2 to 15. How long to wait after the latest message. |
+| `maxHoldSeconds` | 12 | 5 to 30, and never lower than `quietSeconds`. The longest a batch may wait from its first message, however many messages keep arriving. |
+
+The ceilings (15 seconds quiet time, 30 seconds maximum hold, 20 messages and 8000 characters per batch) are constants in `src/safety/constants.js` (`BATCHING`) that no setting can raise.
+
+How it behaves:
+
+- Only plain text messages from another person in a **direct chat** are batched. Group messages, messages sent by the connection itself, statuses and everything that is not plain text are never batched.
+- One batch per chat. The first message starts it. Each new message restarts the quiet timer, but the batch is delivered no later than the maximum hold after its first message.
+- Smart waiting: when the latest message looks unfinished (it ends with a comma, a colon, a semicolon, an ellipsis, or a word such as `and`, `but`, `or`, `so`, `because`) the gateway waits 1.5 times the quiet time. When it ends with a full stop, question mark or exclamation mark it waits about 60 percent of the quiet time, never less than 2 seconds. Both are capped by the maximum hold.
+- A batch is delivered at once at 20 messages or 8000 characters.
+- An image, video, audio or voice note, document, location, contact, poll or sticker delivers the pending text batch of that chat immediately and is then delivered as a normal `message.received` event, in the original order. Media is never held.
+- A message deleted before its batch is delivered is removed from the batch (an empty batch is dropped). A message edited before delivery uses its new text. The `message.deleted` and `message.edited` events are still sent as before.
+- Batches are held in memory only, for at most 30 seconds. On a termination signal every pending batch is delivered before the webhook queue is flushed, so a normal redeploy loses nothing. Switching batching off delivers pending batches at once. A connection that is removed or logged out discards its batches.
+- The batch goes through the normal webhook queue with all of its rules: event toggles (if `message.received` is off, batching does nothing), signing, the retry window and the delivery log. Each delivered batch also adds a `batch.delivered` entry (message count and wait time) to the Activity list.
+
+The event is built exactly like a normal `message.received` event from the **last** message of the batch, so `messageId`, `timestamp`, `sender` and the other fields are the last message's. `text` holds all the texts joined with a single line break, in the order received. `quotedMessageId` is the one of the last message that quoted something. A `batch` object is added to `data`. **Messages that are not batched have no `batch` object**, so existing workflows keep working unchanged.
+
+```json
+{
+  "chatId": "254712345678@s.whatsapp.net",
+  "messageId": "ABCDEF123458",
+  "timestamp": 1718000004000,
+  "type": "text",
+  "text": "hi\nI need help\nwith my order",
+  "batch": {
+    "count": 3,
+    "firstTimestamp": 1718000000000,
+    "lastTimestamp": 1718000004000,
+    "waitedMs": 7600,
+    "items": [
+      { "id": "ABCDEF123456", "text": "hi", "timestamp": 1718000000000 },
+      { "id": "ABCDEF123457", "text": "I need help", "timestamp": 1718000002000 },
+      { "id": "ABCDEF123458", "text": "with my order", "timestamp": 1718000004000 }
+    ]
+  }
+}
+```
+
+Each item also carries `quotedId` when that message quoted another. The other `message.received` fields (`sender`, `senderPhone`, `pushName`, `isGroup` and so on) are present as usual and are left out of the example for brevity.
+
 ### `status.received` data
 
 ```json
@@ -486,6 +534,7 @@ The same list is available to the admin login at `GET /settings/retention` and i
 | Duplicate and bulk fingerprints | Memory | 1 minute and 1 hour |
 | Finished send summaries, queued sends | Memory | 25 hours, 30 minutes |
 | Automatic status schedule and actions | Memory and database (`gw_auto_status`, `gw_auto_actions`) | 25 hours |
+| Text messages held for batching | Memory only | At most 30 seconds (the hold ceiling) |
 | Short caches and counters (groups list, privacy setting, device list, decrypted secret, rate limits, login attempts) | Memory | 1 minute to 25 hours |
 
 **Declared exceptions**
@@ -622,6 +671,15 @@ How it behaves:
 | GET | `/autostatus/summary` | `active`, `reason` (`off`, `read_receipts_off`, `paused`, `not_connected`, `outside_hours`), `today` (views, likes, skipped, failed), `pending`, `nextActionAt`, `readReceipts` |
 | GET | `/autostatus/recent` | Recent automatic actions, newest first (`?limit=50`, at most 200) |
 
+### Message batching
+
+| Method | Endpoint | Notes |
+|---|---|---|
+| GET | `/batching/settings` | Current settings (`enabled`, `quietSeconds`, `maxHoldSeconds`) and the hard ceilings |
+| PUT | `/batching/settings` | Any of the settings above; unknown keys, out-of-range values and a maximum hold lower than the quiet time are refused with `400` |
+
+See [Message batching and the `batch` object](#message-batching-and-the-batch-object) for what it does.
+
 ### Connection and delivery log
 
 | Method | Endpoint | Notes |
@@ -709,6 +767,7 @@ Take the number as you would save it with a country code, then delete the `+`. A
 
 | Version | Changes | Database |
 |---|---|---|
+| **1.5.1** | Optional message batching per connection (off by default): text messages from one person in a direct chat are combined into one `message.received` event with a `batch` object. New Conversations tab in the dashboard, `GET` and `PUT /batching/settings`. | New column `batching` on `gw_connections` (additive, default empty meaning off). No new table. |
 | **1.5.0** | Webhook delivery rules (404 and 410 drop at once, retry window of 0 to 5 minutes, oldest first replay with `delayed` and `ageSeconds`, delivery log at `GET /deliveries`). Central retention registry with an hourly sweep and `GET /settings/retention`. Cold outreach replaces first contact (saved contacts and chats are not cold, no second message until a reply, tighter cap for group-only numbers, `GET /safety/classify/:jid`). Idempotency keys on send routes. | None. New settings key `webhookRetryMinutes` inside the existing `settings` column. |
 | 1.4.1 | Voice notes: the gateway checks for Ogg Opus and sets the right mimetype, and refuses other voice note formats with a clear error. | None. |
 | 1.4.0 | Phone first dashboard for chats, contacts, groups and status with the safety result shown on every action. | None. |
