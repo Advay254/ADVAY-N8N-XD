@@ -99,6 +99,8 @@ const GROUPS = [
     ['DELETE', '/history?chat=254700000000', 'Delete the stored history of one chat. Without chat, deletes all stored history of the connection.', [['chat', 'text, optional', 'Leave it out to delete everything stored for this connection.']], null],
     ['GET', '/history/settings', 'Chat history switch, hard limits and how much is stored now.', [], null],
     ['PUT', '/history/settings', 'Switch chat history on or off.', [['enabled', 'true or false', 'Switching off deletes the stored history at once.']], { enabled: true }],
+    ['GET', '/selfcmd/settings', 'Self-chat command settings, hard limits and the command list (words, aliases, usage and examples).', [], null, 'Off by default.'],
+    ['PUT', '/selfcmd/settings', 'Switch self-chat commands on or off and set the marker.', [['enabled', 'true or false, optional', 'Commands are read only when this is true.'], ['marker', 'text, optional', '2 to 12 characters, no spaces, not only letters or digits. Default !!']], { enabled: true, marker: '!!' }, 'Only messages you write in the chat with your own number that start with the marker are read. At most 30 commands per hour and 60 replies per day.'],
     ['GET', '/health', 'Server health. Needs no key.', [], null],
   ] },
 ];

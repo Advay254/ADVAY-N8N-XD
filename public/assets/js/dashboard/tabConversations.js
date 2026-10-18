@@ -279,8 +279,84 @@ async function historyCard(ctx) {
   return c;
 }
 
+// ----- Card: Self-chat commands -----
+// Control the gateway by writing a command in your own "Message yourself" chat.
+// The command list shown here comes from the same registry the help reply uses.
+async function selfcmdCard(ctx) {
+  const url = conn(ctx.name, '/selfcmd/settings');
+  const zone = el('div');
+  mount(zone, skeletonLines(4));
+  const c = card({
+    title: 'Self-chat commands',
+    sub: 'Off by default. Applies to this connection only.',
+    body: zone,
+  });
+
+  async function load() {
+    mount(zone, skeletonLines(4));
+    try {
+      const d = await api.get(url);
+      build(d);
+    } catch (e) { mount(zone, errorState(errorMessage(e), load)); }
+  }
+
+  function build(d) {
+    const s = d.settings, lim = d.ceilings;
+    const on = switchRow({
+      title: 'Accept commands in my own chat',
+      help: 'Only messages you write in the chat with your own number that start with the marker are read. Nothing else is read, kept or counted, and no other chat is looked at.',
+      checked: s.enabled,
+    });
+    const marker = textField({
+      label: `Marker (${lim.markerMinLength} to ${lim.markerMaxLength} characters)`,
+      value: s.marker, maxlength: lim.markerMaxLength, autocomplete: 'off',
+      help: 'Every command starts with it. No spaces, not only letters or digits, and a single character is not allowed. Example: !!',
+    });
+    const msg = el('div', { role: 'status', class: 'save-msg' });
+    const save = button('Save self-chat commands', { kind: 'primary' });
+
+    save.addEventListener('click', () => withBusy(save, async () => {
+      mount(msg);
+      marker.setError('');
+      const v = marker.input.value;
+      let problem = '';
+      if (v.length < lim.markerMinLength || v.length > lim.markerMaxLength) problem = `Use ${lim.markerMinLength} to ${lim.markerMaxLength} characters. A single character is not allowed.`;
+      else if (/\s/.test(v)) problem = 'The marker cannot contain spaces.';
+      else if (/^[\p{L}\p{N}]+$/u.test(v)) problem = 'The marker cannot be only letters or digits. Include a symbol, for example !! or ##.';
+      if (problem) { marker.setError(problem); return; }
+      try {
+        const res = await api.put(url, { enabled: on.input.checked, marker: v });
+        build(res);
+        const again = zone.querySelector('.save-msg');
+        if (again) mount(again, banner('success', 'Saved', `Saved at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`));
+        toast(res.settings.enabled ? 'Self-chat commands are on.' : 'Self-chat commands are off.');
+      } catch (e) {
+        mount(msg, banner('danger', 'Not saved', errorMessage(e)));
+        toast(errorMessage(e), 'error');
+      }
+    }));
+
+    const m = s.marker;
+    const table = dataTable([
+      { label: 'Command', render: (r) => r.usage.map((u) => m + u).join('  |  ') },
+      { label: 'What it does', render: (r) => r.summary + (r.aliases.length ? ` Also: ${r.aliases.map((a) => m + a).join(', ')}.` : '') },
+      { label: 'Example', render: (r) => r.examples.map((x) => m + x).join('  |  ') },
+    ], d.commands);
+
+    mount(zone, el('div', { class: 'stack' },
+      el('div', { class: 'switch-list' }, on.row),
+      marker.field, msg,
+      el('div', { class: 'cluster' }, save),
+      el('p', { class: 'muted', text: `Limits: ${lim.commandsPerHour} commands per hour and ${lim.repliesPerDay} replies per day. Replies are plain text in the same chat. Commands never message other people, change limits or settings other than the ones listed, or delete anything.` }),
+      table));
+  }
+
+  await load();
+  return c;
+}
+
 // Add a new card to this tab by adding its builder here.
-const CARDS = [batchingCard, takeoverCard, pausedCard, historyCard];
+const CARDS = [batchingCard, takeoverCard, pausedCard, historyCard, selfcmdCard];
 
 export async function renderConversationsTab(ctx) {
   const root = el('div', { class: 'stack-lg' });
