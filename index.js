@@ -102,6 +102,7 @@ function buildApp() {
   const batchingRouter   = require('./src/routes/batching');
   const takeoverRouter   = require('./src/routes/takeover');
   const historyRouter    = require('./src/routes/history');
+  const selfcmdRouter    = require('./src/routes/selfcmd');
 
   // Management of the connections themselves (admin login only). Mounted
   // before the mirrors; it only answers its own few paths and passes the rest on.
@@ -122,6 +123,7 @@ function buildApp() {
     ['batching', batchingRouter],
     ['takeover', takeoverRouter],
     ['history', historyRouter],
+    ['selfcmd', selfcmdRouter],
   ];
   // Send routes accept an Idempotency-Key (duplicate send protection, implemented once).
   const idempotent = require('./src/idempotency').middleware;

@@ -8,7 +8,7 @@ Many numbers, one gateway. Signed webhooks in, plain HTTP out, a safety engine i
 
 `Node` &nbsp;|&nbsp; `Express` &nbsp;|&nbsp; `Baileys 6.7.22` &nbsp;|&nbsp; `Postgres` &nbsp;|&nbsp; `Render`
 
-Version 1.5.3
+Version 1.5.4
 
 </div>
 
@@ -149,7 +149,7 @@ To call the API for a connection, send its key: `X-API-Key: <key>`. The key iden
 
 | Place | What it does |
 |---|---|
-| **Connections** | The list, and a detail page per connection with Overview, Webhook and keys, Activity, Conversations, Auto status and Danger zone tabs. The Conversations tab holds the Message batching card, the Human takeover card, the list of paused chats and the Chat history card. |
+| **Connections** | The list, and a detail page per connection with Overview, Webhook and keys, Activity, Conversations, Auto status and Danger zone tabs. The Conversations tab holds the Message batching card, the Human takeover card, the list of paused chats, the Chat history card and the Self-chat commands card. |
 | **Chats, Contacts, Groups, Status** | Act on one connection at a time, chosen with the switcher in the top bar (the choice is kept in the page address and in the browser). They show a button to the right place when no connection exists or the chosen one is not connected. |
 | **API reference** | Every route with copyable curl and n8n examples. |
 | **Safety guide** | Reads its numbers from the server. |
@@ -557,6 +557,36 @@ The same shape is returned, with a different note, when chat history is switched
 
 **Retention.** The table `gw_chat_history` is in the retention registry (25 hours, 12 per chat) and the hourly sweep deletes expired rows. A chat that is read also has its expired rows removed first.
 
+### Self-chat commands
+
+Optional and **off for every connection**. You control the gateway by writing a command in your own "Message yourself" chat (the chat with the connection's own number). Switch it on in the dashboard (Connections, open a connection, Conversations tab, Self-chat commands card) or with `PUT /selfcmd/settings`.
+
+**What is read.** Only messages you wrote yourself, in the chat with your own number, that start with the marker (after spaces are trimmed; letter case matters). Every other chat is never looked at. A message that does not start with the marker is not parsed, logged, stored or counted, nothing is sent for it, and it is handled exactly as before. A command is never sent to your webhook and never stored in the chat history. Messages the gateway sent itself are never commands.
+
+**The marker.** `!!` by default. You can change it to 2 to 12 characters with no spaces that are not only letters or digits (a single character is refused, so `!!`, `##` and `>>` are fine, `abc` and `/` are not). The command word follows the marker with or without a space and in any letter case: `!!status`, `!! Status`.
+
+**Rules.** A command older than 2 minutes is ignored and each message id runs once. At most 30 commands per hour per connection (the rest are ignored silently). Phone numbers are digits with the country code, 7 to 15 digits; a wrong number gets a plain error showing the format. Where a number is accepted you can also use the list number from your last `paused` or `humanonly list` reply (valid for 10 minutes, kept in memory only), for example `!!resume 2`. Commands never message other people, never change limits, keys, secrets, webhook addresses or other settings, and never delete anything.
+
+**Replies.** Short plain text in the same chat, never starting with the marker. They go through the safety engine as a light background action with their own limit of 60 per day, never ahead of normal work, and they count toward the daily message total. Their ids are recorded like every gateway send, so they never start a takeover pause. Replies are not stored in the history. If a limit is reached the reply is dropped silently.
+
+**The commands.**
+
+| Command | What it does | Example |
+|---|---|---|
+| `!!help` | List the commands. Also: `!!?`. | `!!help` |
+| `!!status` | Connection, health, usage today, protected pause, auto status and paused chats. | `!!status` |
+| `!!pause <number> [30m|2h]` | Pause the bot in one chat for a while (5m to 24h). Needs human takeover to be on. Also: `!!stop`. | `!!pause 254712345678 2h` |
+| `!!resume <number|list number|all>` | Resume one paused chat, or every paused chat. Also: `!!start`. | `!!resume 254712345678`<br>`!!resume 2`<br>`!!resume all` |
+| `!!paused` | List the chats paused now, numbered, with when each ends. | `!!paused` |
+| `!!humanonly add <number>`<br>`!!humanonly remove <number|list number>`<br>`!!humanonly list` | Manage the numbers the bot never answers. | `!!humanonly add 254712345678`<br>`!!humanonly remove 1`<br>`!!humanonly list` |
+| `!!autostatus on|off` | Switch automatic status viewing and liking. | `!!autostatus on` |
+| `!!batching on|off` | Switch message batching. | `!!batching on` |
+| `!!takeover on|off` | Switch human takeover. | `!!takeover on` |
+
+`autostatus on` switches both automatic viewing and liking; every ceiling and rule still applies, and the reply says so if something blocks it (for example a connection that is too new). Commands that change a setting answer plainly when the database is unavailable.
+
+**Logging and storage.** Each command run writes one entry to the activity list (name, result done, refused or error, time; numbers show only their last 4 digits). The only thing stored in the database is the settings column `self_commands`. Handled ids, command times and the numbered lists live in memory and are cleared by the retention sweep.
+
 ### `status.received` data
 
 ```json
@@ -604,6 +634,7 @@ The same list is available to the admin login at `GET /settings/retention` and i
 | Text messages held for batching | Memory only | At most 30 seconds (the hold ceiling) |
 | Recent chat messages, text encrypted, at most 12 per chat (only when switched on) | Database (`gw_chat_history`) and a memory write queue | 25 hours at most; the queue holds a message for about a second |
 | Human takeover pauses and ids of messages the gateway sent | Memory and database (`gw_chat_pauses`) | 25 hours at most; a row is removed as soon as its pause ends |
+| Self-chat commands: ids already handled, command times, numbered lists | Memory only | 10 minutes to 1 hour; cleared by the sweep |
 | Short caches and counters (groups list, privacy setting, device list, decrypted secret, rate limits, login attempts) | Memory | 1 minute to 25 hours |
 
 **Declared exceptions**
@@ -774,6 +805,15 @@ See [Human takeover](#human-takeover) for what it does.
 
 See [Chat history](#chat-history) for what it does.
 
+### Self-chat commands
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/selfcmd/settings` | The settings (`enabled`, `marker`), the hard limits (marker length, commands per hour, replies per day) and the command list with aliases, usage and examples |
+| PUT | `/selfcmd/settings` | `enabled` (true or false) and `marker` (2 to 12 characters, no spaces, not only letters or digits). Unknown keys are refused |
+
+See [Self-chat commands](#self-chat-commands) for what it does.
+
 ### Connection and delivery log
 
 | Method | Endpoint | Notes |
@@ -861,6 +901,7 @@ Take the number as you would save it with a country code, then delete the `+`. A
 
 | Version | Changes | Database |
 |---|---|---|
+| **1.5.4** | Optional self-chat commands per connection (off by default): control the gateway by writing a command that starts with a marker (`!!` by default) in your own "Message yourself" chat. Commands: help, status, pause, resume, paused, humanonly, autostatus, batching, takeover. Replies are plain text with their own limit of 60 per day. `GET` and `PUT /selfcmd/settings`, and a Self-chat commands card in the Conversations tab. | New column `self_commands` on `gw_connections` (additive, created automatically). No new table. |
 | **1.5.3** | Optional chat history per connection (off by default): the last 12 messages of each personal chat are kept for 25 hours, text encrypted, and read through `GET /history` (for example as an n8n AI agent tool). `DELETE /history`, `GET` and `PUT /history/settings`, and a Chat history card in the Conversations tab. | New column `chat_history` on `gw_connections` and new table `gw_chat_history` (both additive, created automatically). |
 | **1.5.2** | Optional human takeover per connection (off by default): a reply from your own phone pauses the bot in that chat, with a human-only number list, `409` refusals (`chat_paused`, `human_only`), `ignorePause` on send routes, `chat.paused` and `chat.resumed` events (off by default), a Human takeover card and a paused chats list in the Conversations tab, and `/takeover` routes. Fix: failed or skipped status views no longer count toward the daily status view limit. | New column `takeover` on `gw_connections` and new table `gw_chat_pauses` (both additive, created automatically). |
 | **1.5.1** | Optional message batching per connection (off by default): text messages from one person in a direct chat are combined into one `message.received` event with a `batch` object. New Conversations tab in the dashboard, `GET` and `PUT /batching/settings`. | New column `batching` on `gw_connections` (additive, default empty meaning off). No new table. |
