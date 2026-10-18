@@ -12,6 +12,7 @@ const autostatus            = require('./autostatus');
 const batching              = require('./batching');
 const takeover              = require('./takeover');
 const history               = require('./history');
+const selfcmd               = require('./selfcmd');
 
 // [PATCH] Baileys WAMessageStatus ack levels, mapped to the same terms
 // WhatsApp's own UI uses: single grey tick (sent), double grey (delivered),
@@ -140,6 +141,10 @@ function handleEvents(sock, connId) {
     for (const message of messages) {
       try {
         if (!message.message) continue;
+        // Self-chat commands (off unless switched on): a message of the owner in the chat with
+        // their own number that starts with the marker is a command. It is handled there and
+        // goes no further. Everything else, including every other self-chat message, continues.
+        if (message.key.fromMe && selfcmd.consider(connId, sock, message, type)) continue;
         // Human takeover looks at outgoing messages BEFORE the skip logic below:
         // a message sent by a person from the phone is the signal that starts a pause.
         if (message.key.fromMe) humanReplyCheck(sock, message, type);

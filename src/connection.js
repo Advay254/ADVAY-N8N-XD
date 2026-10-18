@@ -43,6 +43,7 @@ const safety        = require('./safety');
 const autostatus    = require('./autostatus');
 const batching      = require('./batching');
 const history       = require('./history');
+const selfcmd       = require('./selfcmd');
 const takeover      = require('./takeover');
 const { RECONNECT } = require('./safety/constants');
 
@@ -541,6 +542,7 @@ function dropLocal(id) {
   autostatus.detach(id);
   batching.drop(id);   // pending batches of a removed connection are discarded
   history.drop(id);    // and its waiting history writes (the stored rows go with the connection row)
+  selfcmd.drop(id);    // and the command bookkeeping kept in memory
   takeover.detach(id);
   states.delete(id);
 }

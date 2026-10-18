@@ -43,7 +43,7 @@ const SWEPT_TABLES = Object.freeze([
 // from these, and refuses to use any of the listed columns as an age column.
 const NEVER_SWEPT = Object.freeze({
   gw_connections:  Object.freeze({ why: 'Connection configuration: names, webhook addresses, settings, key hashes and encrypted signing secrets.',
-    columns: Object.freeze(['id', 'name', 'webhook_url', 'webhook_secret_enc', 'api_key_hash', 'phone_number', 'status', 'link_state', 'linked_at', 'settings', 'auto_status', 'batching', 'takeover', 'chat_history', 'created_at', 'updated_at']) }),
+    columns: Object.freeze(['id', 'name', 'webhook_url', 'webhook_secret_enc', 'api_key_hash', 'phone_number', 'status', 'link_state', 'linked_at', 'settings', 'auto_status', 'batching', 'takeover', 'chat_history', 'self_commands', 'created_at', 'updated_at']) }),
   gw_meta:         Object.freeze({ why: 'Global settings and the encryption key check.',
     columns: Object.freeze(['key', 'value', 'updated_at']) }),
   gw_auth_state:   Object.freeze({ why: 'The encrypted WhatsApp login of each connection. Deleting it would log the number out.',
@@ -137,6 +137,10 @@ function declareAll() {
   // write queue is memory only and holds a message for about a second.
   declare({ id: 'history.queue', label: 'Chat history writes waiting to be saved (memory only, flushed within about a second, dropped if the database is unavailable)', where: 'memory', maxAgeMs: MAX_AGE_MS,
     prune: lazy('./history', (m, now) => m.sweep(now)) });
+
+  // Self-chat commands (v1.5.4): memory only. Nothing about commands is stored in the database.
+  declare({ id: 'selfcmd.memory', label: 'Self-chat commands: ids already handled, command times and the numbered lists of the last reply (memory only)', where: 'memory', maxAgeMs: MAX_AGE_MS,
+    prune: lazy('./selfcmd', (m, now) => m.sweep(now)) });
 
   // Short caches and counters
   declare({ id: 'cache.groups', label: 'Cached group list', where: 'memory', maxAgeMs: C.GROUPS_CACHE_MS,
