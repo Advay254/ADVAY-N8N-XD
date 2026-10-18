@@ -180,6 +180,21 @@ const HISTORY = Object.freeze({
   ownerGraceMs:  2_000,            // an outgoing message waits this long so the echo of a gateway send is recognised first
 });
 
+// ── Self-chat commands (v1.5.4) ───────────────────────────────────────
+// The owner controls the gateway by writing a command in the chat with their own
+// number. These limits cannot be raised by a setting.
+const SELFCMD = Object.freeze({
+  markerDefault:   '!!',
+  markerMin:       2,                // a single character is never allowed
+  markerMax:       12,
+  commandsPerHour: 30,               // more are ignored silently
+  repliesPerDay:   60,               // replies the gateway sends to the own chat per day (they also count as messages)
+  maxAgeMs:        2 * 60_000,       // a command older than this is ignored (history sync, offline catch-up)
+  listValidMs:     10 * 60_000,      // list numbers from the last paused or humanonly reply
+  graceMs:         1_000,            // a command waits this long so the echo of a gateway send is recognised first
+  seenMax:         2_000,            // message ids already handled, per connection (kept 25 hours at most)
+});
+
 // ── Reconnecting ──────────────────────────────────────────────────────
 const RECONNECT = Object.freeze({
   baseMs:     5_000,
@@ -243,5 +258,5 @@ module.exports = Object.freeze({
   DUPLICATE_WINDOW_MS, BULK_WINDOW_MS, BULK_MAX_RECIPIENTS,
   HTTP_MAX_WAIT_MS, QUEUE_ITEM_TTL_MS, NOT_CONNECTED_RETRY_MS,
   EXISTS_CACHE_MS, EXISTS_NEGATIVE_CACHE_MS, EXISTS_CACHE_MAX, GROUPS_CACHE_MS,
-  HEALTH, RECONNECT, WEBHOOK, RETENTION, BOUNDS, PERSIST_EVERY_MS, AUTO_STATUS, BATCHING, TAKEOVER, HISTORY, EVENT_RETENTION_MS, MEDIA_KEEP_MS,
+  HEALTH, RECONNECT, WEBHOOK, RETENTION, BOUNDS, PERSIST_EVERY_MS, AUTO_STATUS, BATCHING, TAKEOVER, HISTORY, SELFCMD, EVENT_RETENTION_MS, MEDIA_KEEP_MS,
 });

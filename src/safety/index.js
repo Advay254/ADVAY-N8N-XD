@@ -108,6 +108,7 @@ function computeLimits(stage, userScale) {
     participantsAddedPerDay:  scaled(E.participantsAddedPerDay),
     participantsRemovedPerDay: scaled(E.participantsRemovedPerDay),
     queueLength:              scaled(E.queueLength),
+    selfRepliesPerDay:        C.SELFCMD.repliesPerDay,
   };
   const s = Math.min(1, Math.max(0.1, Number.isFinite(Number(userScale)) && Number(userScale) > 0 ? Number(userScale) : 1));
   if (s < 1) for (const k of Object.keys(lim)) lim[k] = Math.max(1, Math.floor(lim[k] * s));
@@ -119,7 +120,7 @@ function computeLimits(stage, userScale) {
     statusPostsPerDay: E.statusPostsPerDay, statusViewsPerDay: E.statusViewsPerDay,
     statusInteractionsPerDay: E.statusInteractionsPerDay, groupsCreatedPerDay: E.groupsCreatedPerDay,
     participantsAddedPerDay: E.participantsAddedPerDay, participantsRemovedPerDay: E.participantsRemovedPerDay,
-    queueLength: E.queueLength,
+    queueLength: E.queueLength, selfRepliesPerDay: C.SELFCMD.repliesPerDay,
   };
   for (const k of Object.keys(caps)) lim[k] = Math.min(lim[k], caps[k]);
   // Numbers seen only through a shared group get half of the cold outreach cap,
@@ -143,6 +144,8 @@ const ACTIONS = {
   groupRemove:    { lane: 'send',   gap: 'group',      buckets: ['groupRemove'] },
   numberCheck:    { lane: 'lookup', gap: 'lookup',     buckets: ['numberCheck'] },
   lookup:         { lane: 'lookup', gap: 'lookup',     buckets: ['lookup'] },
+  // Plain-text answer to a command written in the owner's own chat (self-chat commands).
+  selfReply:      { lane: 'send',   gap: 'light',      buckets: ['selfReply', 'messages'] },
 };
 
 const BUCKETS = {
@@ -158,6 +161,7 @@ const BUCKETS = {
   groupRemove:    { windowMs: C.DAY,  limit: 'participantsRemovedPerDay', rule: 'group_remove_daily_limit',    what: 'participants removed from groups per day' },
   numberCheck:    { windowMs: C.HOUR, limit: 'numberChecksPerHour',      rule: 'number_check_hourly_limit',    what: 'number existence checks per hour' },
   lookup:         { windowMs: C.DAY,  limit: 'lookupsPerDay',            rule: 'lookup_daily_limit',           what: 'profile, about and group lookups per day' },
+  selfReply:      { windowMs: C.DAY,  limit: 'selfRepliesPerDay',        rule: 'selfcmd_reply_limit',          what: 'self-chat command replies per day' },
 };
 
 const REASONS = {
@@ -1271,6 +1275,7 @@ function describe(connId) {
       groupsCreatedPerDay:     row('groupCreate', lim.groupsCreatedPerDay),
       participantsAddedPerDay: row('groupAdd', lim.participantsAddedPerDay),
       participantsRemovedPerDay: row('groupRemove', lim.participantsRemovedPerDay),
+      selfRepliesPerDay:       row('selfReply', lim.selfRepliesPerDay),
     },
     queue: { length: e.queuedTotal(), max: lim.queueLength },
     health: {
