@@ -147,6 +147,10 @@ const STATEMENTS = [
      PRIMARY KEY (connection_id, message_id)
    )`,
   `CREATE INDEX IF NOT EXISTS gw_chat_history_chat_idx ON gw_chat_history (connection_id, chat_key, at)`,
+
+  // v1.5.4: self-chat commands. A new column with a safe default (empty means OFF).
+  // Nothing else is stored in the database for this feature.
+  `ALTER TABLE gw_connections ADD COLUMN IF NOT EXISTS self_commands JSONB NOT NULL DEFAULT '{}'::jsonb`,
 ];
 
 async function applySchema() {
