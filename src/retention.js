@@ -142,6 +142,10 @@ function declareAll() {
   declare({ id: 'selfcmd.memory', label: 'Self-chat commands: ids already handled, command times and the numbered lists of the last reply (memory only)', where: 'memory', maxAgeMs: MAX_AGE_MS,
     prune: lazy('./selfcmd', (m, now) => m.sweep(now)) });
 
+  // Sent messages kept for retry requests, and the retry counters (v1.5.5)
+  declare({ id: 'resend.memory', label: 'Messages the gateway sent (kept so a retry request can be answered) and the retry counters', where: 'memory', maxAgeMs: MAX_AGE_MS,
+    prune: lazy('./resend', (m, now) => m.sweep(now)) });
+
   // Short caches and counters
   declare({ id: 'cache.groups', label: 'Cached group list', where: 'memory', maxAgeMs: C.GROUPS_CACHE_MS,
     prune: lazy('./routes/groups', (m, now) => m.sweep(now)) });

@@ -13,6 +13,7 @@ const batching              = require('./batching');
 const takeover              = require('./takeover');
 const history               = require('./history');
 const selfcmd               = require('./selfcmd');
+const resend                = require('./resend');
 
 // [PATCH] Baileys WAMessageStatus ack levels, mapped to the same terms
 // WhatsApp's own UI uses: single grey tick (sent), double grey (delivered),
@@ -148,6 +149,9 @@ function handleEvents(sock, connId) {
         // Human takeover looks at outgoing messages BEFORE the skip logic below:
         // a message sent by a person from the phone is the signal that starts a pause.
         if (message.key.fromMe) humanReplyCheck(sock, message, type);
+        // The echo of a message this gateway sent (upsert type append) is kept in memory so a
+        // recipient's retry request can be answered. It is skipped just below; this only records it.
+        if (message.key.fromMe) resend.noteSent(connId, message);
         // Chat history sees outgoing messages (typed on the phone, or the echo of a
         // gateway send) before the skip logic too; storing by message id makes a
         // second sighting harmless.

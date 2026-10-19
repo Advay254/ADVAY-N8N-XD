@@ -34,7 +34,7 @@ const log           = require('./log');
 const db            = require('./db/pool');
 const connectionsDb = require('./db/connections');
 const leases        = require('./db/leases');
-const { useEncryptedPostgresAuthState, wipeForPairing } = require('./db/authState');
+const { useEncryptedPostgresAuthState, wipeForPairing, listSessionKeys, deleteSessionKeys } = require('./db/authState');
 const { handleEvents, forgetSeen } = require('./handler');
 const store         = require('./store');
 const webhook       = require('./webhook');
@@ -44,8 +44,13 @@ const autostatus    = require('./autostatus');
 const batching      = require('./batching');
 const history       = require('./history');
 const selfcmd       = require('./selfcmd');
+const resend        = require('./resend');
+const NodeCache     = require('node-cache');
 const takeover      = require('./takeover');
 const { RECONNECT } = require('./safety/constants');
+const jids         = require('./jids');
+
+const DEVICE_CACHE_TTL_S = 5 * 60;   // how long a contact's device list is reused (Baileys' own default)
 
 const OWNER_ID          = `${os.hostname()}:${process.pid}:${crypto.randomBytes(4).toString('hex')}`;
 const TICK_MS           = 5_000;
@@ -302,7 +307,9 @@ async function connectSocket(id) {
       fireInitQueries:                true,
       retryRequestDelayMs:            250,
       maxMsgRetryCount:               5,
-      userDevicesCache:               (s.devicesCache = new Map()),
+      // A real cache object (get, set, del, flushAll) with a short lifetime, as Baileys expects. A plain
+      // Map has no expiry, so a device list that changed on WhatsApp's side would stay stale.
+      userDevicesCache:               (s.devicesCache = new NodeCache({ stdTTL: DEVICE_CACHE_TTL_S, useClones: false, checkperiod: 120 })),
       transactionOpts:                { maxCommitRetries: 3, delayBetweenTriesMs: 500 },
       auth: {
         creds: authStore.state.creds,
@@ -319,13 +326,13 @@ async function connectSocket(id) {
           return { viewOnceMessage: { message: { messageContextInfo: { deviceListMetadataVersion: 2, deviceListMetadata: {} }, ...message } } };
         } catch { return message; }
       },
-      getMessage: async (key) => {
-        const msg = store.getMessage(jidNormalizedUser(key.remoteJid), key.id, id);
-        return msg?.message || undefined;
-      },
+      // Baileys answers a recipient's retry request only with the original content. That is a message
+      // received earlier or one this gateway sent (src/resend.js), under either address form of the chat.
+      getMessage: async (key) => resend.lookup(id, key),
     });
 
     lockAutomaticSignals(sock);
+    resend.attach(id, sock);   // counts retry requests received from recipients
     s.authStore       = authStore;
     s.sock            = sock;
     s.socketCreatedAt = Date.now();
@@ -543,6 +550,7 @@ function dropLocal(id) {
   batching.drop(id);   // pending batches of a removed connection are discarded
   history.drop(id);    // and its waiting history writes (the stored rows go with the connection row)
   selfcmd.drop(id);    // and the command bookkeeping kept in memory
+  resend.drop(id);     // and the sent messages kept for retries
   takeover.detach(id);
   states.delete(id);
 }
@@ -691,6 +699,9 @@ async function stopAll() {
   await takeover.flushAll().catch(() => {});     // and the chat pauses
   await history.flushAll().catch(() => {});      // and the chat history writes still waiting
   for (const s of list) { autostatus.detach(s.id); takeover.detach(s.id); }
+  // Key writes that the closing sockets queued while the steps above ran are stored before any lease
+  // is released, so the next instance never starts from older Signal keys.
+  await Promise.all(list.map(s => (s.authStore ? s.authStore.flush().catch(() => {}) : null)));
 
   try {
     if (db.isReady()) await leases.releaseAll(OWNER_ID);
@@ -704,12 +715,47 @@ async function stopAll() {
 // library keeps per socket is emptied; it is rebuilt on demand.
 function sweepDeviceCaches() {
   let n = 0;
-  for (const s of states.values()) if (s.devicesCache && s.devicesCache.size) { n += s.devicesCache.size; s.devicesCache.clear(); }
+  for (const s of states.values()) {
+    const c = s.devicesCache;
+    if (!c) continue;
+    const k = typeof c.keys === 'function' ? c.keys().length : 0;
+    if (k) { n += k; c.flushAll(); }
+  }
   return n;
 }
 
+// Per-contact repair, started by the owner (never automatic): forgets the stored Signal
+// session and the cached device list of ONE contact, so a fresh session is negotiated on
+// the next send. Credentials, identity keys, pre-keys and every other contact stay as
+// they are. `phone` is digits with the country code.
+async function repairContactSession(id, phone) {
+  const users = [phone];
+  const lid = store.lidForPn(id, `${phone}${jids.PN_SUFFIX}`);
+  if (lid) users.push(jids.userPart(lid));
+  const names = await listSessionKeys(id, users);
+  const s = states.get(id);
+  const live = s && s.sock && s.sock.authState && s.sock.authState.keys;
+  if (names.length) {
+    if (live) {
+      // Through the socket's own key store, so its in-memory copy forgets the session as well.
+      const del = {};
+      for (const n of names) del[n.slice('session-'.length)] = null;
+      await live.set({ session: del });
+    } else {
+      await deleteSessionKeys(id, names);
+    }
+  }
+  if (s && s.authStore) await s.authStore.flush().catch(() => {});
+  let devices = 0;
+  if (s && s.devicesCache && typeof s.devicesCache.del === 'function') {
+    for (const u of users) devices += s.devicesCache.del(u) ? 1 : 0;
+  }
+  store.addActivity(id, 'session_repair', { chat: `***${String(phone).slice(-4)}`, sessions: names.length });
+  return { sessionsRemoved: names.length, deviceListCleared: devices > 0, connected: !!live };
+}
+
 module.exports = {
-  OWNER_ID, PairingError, sweepDeviceCaches,
+  OWNER_ID, PairingError, sweepDeviceCaches, repairContactSession, _states: states,
   getSock, getConnectionStatus, getRuntimeInfo, getAllLiveStatuses,
   beginPairing, logoutConnection, removeConnection, requestReconnect,
   startSupervisor, stopAll,
