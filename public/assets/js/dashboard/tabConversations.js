@@ -355,8 +355,48 @@ async function selfcmdCard(ctx) {
   return c;
 }
 
+// ----- Card: Fix a chat that shows "Waiting for this message" -----
+// Forgets the stored encryption session of ONE contact so a fresh one is negotiated on the
+// next send. Never touches this number's own login or any other contact. Started by hand only.
+async function repairCard(ctx) {
+  const phone = textField({
+    label: 'Phone number of the contact (digits with the country code)',
+    placeholder: '254700000000', inputmode: 'numeric', maxlength: 32,
+    help: 'Use this when messages you send to one contact keep showing "Waiting for this message" on their phone.',
+  });
+  const msg = el('div', { role: 'status', class: 'save-msg' });
+  const go = button('Reset the session with this contact', { kind: 'secondary' });
+  go.addEventListener('click', async () => {
+    mount(msg);
+    phone.setError('');
+    const digits = phone.input.value.replace(/[\s\-().+]/g, '');
+    if (!/^\d{7,15}$/.test(digits)) { phone.setError('Enter 7 to 15 digits, with the country code.'); return; }
+    const ok = await confirmDialog({
+      title: 'Reset the session with this contact?',
+      message: 'Only the saved encryption session and the saved device list of this one contact are forgotten. This number stays linked, and no other contact is touched. A fresh session is set up the next time you send to them.',
+      confirmLabel: 'Reset session',
+    });
+    if (!ok) return;
+    await withBusy(go, async () => {
+      try {
+        const d = await api.post(conn(ctx.name, '/session-repair'), { chat: digits });
+        mount(msg, banner('success', 'Done', d.note));
+        toast('Session reset for this contact.');
+      } catch (e) {
+        mount(msg, banner('danger', 'Not done', errorMessage(e)));
+        toast(errorMessage(e), 'error');
+      }
+    });
+  });
+  return card({
+    title: 'Fix a chat that shows "Waiting for this message"',
+    sub: 'Only for one contact at a time. Never changes your login.',
+    body: el('div', { class: 'stack' }, phone.field, msg, el('div', { class: 'cluster' }, go)),
+  });
+}
+
 // Add a new card to this tab by adding its builder here.
-const CARDS = [batchingCard, takeoverCard, pausedCard, historyCard, selfcmdCard];
+const CARDS = [batchingCard, takeoverCard, pausedCard, historyCard, selfcmdCard, repairCard];
 
 export async function renderConversationsTab(ctx) {
   const root = el('div', { class: 'stack-lg' });

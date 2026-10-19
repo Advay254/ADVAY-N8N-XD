@@ -29,6 +29,15 @@ export async function renderOverview(ctx) {
     statTile('Phone number', phone),
     statTile('Linked since', row.linkedAt ? fmtDateTime(row.linkedAt) : 'Not linked')));
 
+  // Retry requests: a recipient's phone that could not read a message asks for it again. Requests that
+  // cannot be answered are the ones that leave "Waiting for this message" on the phone.
+  if (safety && safety.retries) {
+    const r = safety.retries;
+    root.append(el('div', { class: 'grid grid-stats' },
+      statTile('Retries received', String(r.retriesReceived), `Last ${r.windowHours} hours`),
+      statTile('Retries not answered', String(r.retriesUnanswered), r.retriesUnanswered ? 'The message was no longer stored' : 'Last ' + r.windowHours + ' hours')));
+  }
+
   if (row.linkState !== 'linked') {
     root.append(banner('info', 'This number is not linked', 'Use Link number at the top of the page to pair it with a WhatsApp account.'));
   }
