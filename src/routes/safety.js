@@ -15,6 +15,7 @@ const safety   = require('../safety');
 const store    = require('../store');
 const { getConnectionStatus } = require('../connection');
 const V        = require('../validate');
+const resend   = require('../resend');
 
 router.get('/', route('GET /safety', async (req, res) => {
   const { status } = getConnectionStatus(req.connId);
@@ -22,6 +23,8 @@ router.get('/', route('GET /safety', async (req, res) => {
     success: true,
     connection: { id: req.connection.id, name: req.connection.name, status },
     ...safety.describe(req.connId),
+    // Retry requests received from recipients and the ones that could not be answered, last 25 hours.
+    retries: resend.describe(req.connId),
   });
 }));
 

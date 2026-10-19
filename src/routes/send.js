@@ -8,7 +8,8 @@
 // with a queue id; the outcome arrives as a webhook event.
 const router = require('express').Router({ mergeParams: true });
 const { checkConnection }  = require('../middleware');
-const { getMessage }       = require('../store');
+const store                 = require('../store');
+const { getMessage }       = store;
 const { uploadSingleFile, fetchUrlMedia, prepareAudio } = require('../media');
 const { maxMediaBytes }    = require('../db/connections');
 const { route }            = require('../http');
@@ -19,7 +20,14 @@ const V                    = require('../validate');
 
 function quoted(jid, id, connId) {
   if (!id) return {};
-  const m = getMessage(jid, id, connId);
+  // Received message under this address, then under the other address form of the same chat
+  // (phone number or lid), then a message this gateway sent (kept for retries, src/resend.js).
+  let m = getMessage(jid, id, connId);
+  if (!m) {
+    const other = require('../jids').isLid(jid) ? store.pnForLid(connId, jid) : store.lidForPn(connId, jid);
+    if (other) m = getMessage(other, id, connId);
+  }
+  if (!m) { const sent = require('../resend').getSent(connId, { id }); if (sent) m = { key: { id, remoteJid: jid, fromMe: true }, message: sent }; }
   return m ? { quoted: m } : {};
 }
 
@@ -221,4 +229,5 @@ router.post('/read', checkConnection, route('POST /send/read', async (req, res) 
   res.json({ success: true });
 }));
 
+router._internals = { quoted };   // test hook
 module.exports = router;
