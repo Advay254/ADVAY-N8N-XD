@@ -8,7 +8,7 @@ Many numbers, one gateway. Signed webhooks in, plain HTTP out, a safety engine i
 
 `Node` &nbsp;|&nbsp; `Express` &nbsp;|&nbsp; `Baileys 6.7.22` &nbsp;|&nbsp; `Postgres` &nbsp;|&nbsp; `Render`
 
-Version 1.5.4
+Version 1.5.5
 
 </div>
 
@@ -587,6 +587,16 @@ Optional and **off for every connection**. You control the gateway by writing a 
 
 **Logging and storage.** Each command run writes one entry to the activity list (name, result done, refused or error, time; numbers show only their last 4 digits). The only thing stored in the database is the settings column `self_commands`. Handled ids, command times and the numbered lists live in memory and are cleared by the retention sweep.
 
+### Sent messages and retries
+
+When a recipient's phone cannot open a message it asks the sender to send it again (a retry request). WhatsApp can only be answered if the gateway still has the message. From 1.5.5 the gateway keeps the content of every message it sent (API sends, queued sends, replies you send from your own phone) in memory for up to 25 hours, so a retry request can be answered. Only content is kept, never file bytes. Nothing is written to disk or to the database.
+
+- **Counters.** `GET /safety` returns `retries.retriesReceived` and `retries.retriesUnanswered` for the last 25 hours. The Overview tab of a connection shows both. A growing "not answered" count means messages are being asked for that are no longer held.
+- **Log line.** When a requested message is not held, one warning with only the message id and the chat is written, at most once a minute per connection. It never contains message text.
+- **Session repair.** Conversations tab, "Reset the session with this contact", or `POST /session-repair`. Use it for one contact whose messages show "Waiting for this message". It removes only the stored encryption session with that contact, which is created again on the next message. Your login, other contacts and pre-keys are not touched.
+- **Self-chat command replies** are sent to your own number in its phone number form, even when the command arrived in the lid form.
+- **Logs.** Known libsignal console messages and any session object are filtered out before they are printed (`src/consoleFilter.js`). With `LOG_LEVEL=debug` a one-line note without key data is printed instead.
+
 ### `status.received` data
 
 ```json
@@ -635,6 +645,7 @@ The same list is available to the admin login at `GET /settings/retention` and i
 | Recent chat messages, text encrypted, at most 12 per chat (only when switched on) | Database (`gw_chat_history`) and a memory write queue | 25 hours at most; the queue holds a message for about a second |
 | Human takeover pauses and ids of messages the gateway sent | Memory and database (`gw_chat_pauses`) | 25 hours at most; a row is removed as soon as its pause ends |
 | Self-chat commands: ids already handled, command times, numbered lists | Memory only | 10 minutes to 1 hour; cleared by the sweep |
+| Messages the gateway sent (content only, never file bytes, at most 50 per chat, 200 chats, 3000 in all) and the retry request counters | Memory only | 25 hours; cleared by the sweep |
 | Short caches and counters (groups list, privacy setting, device list, decrypted secret, rate limits, login attempts) | Memory | 1 minute to 25 hours |
 
 **Declared exceptions**
@@ -814,6 +825,14 @@ See [Chat history](#chat-history) for what it does.
 
 See [Self-chat commands](#self-chat-commands) for what it does.
 
+### Session repair
+
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/session-repair` | Body `{"chat": "254712345678"}`. Deletes only the stored Signal session and the cached device list for that one contact (its phone number and lid forms). Never touches credentials, identity keys, pre-keys or any other contact. Answers `sessionsRemoved`, `deviceListCleared` and a note. One repair per connection every 3 seconds (429 after that) |
+
+`GET /safety` now also returns `retries` (`retriesReceived`, `retriesUnanswered`, `sentMessagesKept`, `windowHours`). See [Sent messages and retries](#sent-messages-and-retries).
+
 ### Connection and delivery log
 
 | Method | Endpoint | Notes |
@@ -901,6 +920,7 @@ Take the number as you would save it with a country code, then delete the `+`. A
 
 | Version | Changes | Database |
 |---|---|---|
+| **1.5.5** | Fix release for "Waiting for this message" on messages the gateway sends. Sent messages are kept (content only, 25 hours) so WhatsApp retry requests can be answered. Libsignal session objects are filtered out of the logs. The device list cache expires after 5 minutes. Self-chat replies use the phone number address. New `POST /session-repair` per contact and a button in the Conversations tab. Retry counters in `GET /safety` and in the Overview tab. | None. No new column or table. |
 | **1.5.4** | Optional self-chat commands per connection (off by default): control the gateway by writing a command that starts with a marker (`!!` by default) in your own "Message yourself" chat. Commands: help, status, pause, resume, paused, humanonly, autostatus, batching, takeover. Replies are plain text with their own limit of 60 per day. `GET` and `PUT /selfcmd/settings`, and a Self-chat commands card in the Conversations tab. | New column `self_commands` on `gw_connections` (additive, created automatically). No new table. |
 | **1.5.3** | Optional chat history per connection (off by default): the last 12 messages of each personal chat are kept for 25 hours, text encrypted, and read through `GET /history` (for example as an n8n AI agent tool). `DELETE /history`, `GET` and `PUT /history/settings`, and a Chat history card in the Conversations tab. | New column `chat_history` on `gw_connections` and new table `gw_chat_history` (both additive, created automatically). |
 | **1.5.2** | Optional human takeover per connection (off by default): a reply from your own phone pauses the bot in that chat, with a human-only number list, `409` refusals (`chat_paused`, `human_only`), `ignorePause` on send routes, `chat.paused` and `chat.resumed` events (off by default), a Human takeover card and a paused chats list in the Conversations tab, and `/takeover` routes. Fix: failed or skipped status views no longer count toward the daily status view limit. | New column `takeover` on `gw_connections` and new table `gw_chat_pauses` (both additive, created automatically). |
@@ -912,6 +932,12 @@ Take the number as you would save it with a country code, then delete the `+`. A
 | 1.2.2 | Daily limits for automatic status actions survive restarts. | Table `gw_auto_actions`. |
 | 1.2.1 | Automatic status viewing and liking (off by default). | Table `gw_auto_status`, column `auto_status` on `gw_connections`. |
 | 1.2.0 | Ban protection: per-connection safety engine, warm-up limits, pacing and queue. A more reliable webhook queue, fixes for status handling and offline messages. | Table `gw_safety_state`. |
+
+---
+
+## Security notes
+
+Logs written before version 1.5.5 may contain ephemeral Signal session keys printed by the encryption library. They are not account credentials, but treat old logs as sensitive and let them age out.
 
 ---
 

@@ -1,5 +1,9 @@
 'use strict';
 
+// Installed before anything else is loaded: keeps Signal session material (private keys)
+// out of the console. See src/consoleFilter.js.
+require('./src/consoleFilter').install();
+
 // ADVIX-MD: WhatsApp to HTTP gateway.
 //
 // Startup order matters:
@@ -103,6 +107,7 @@ function buildApp() {
   const takeoverRouter   = require('./src/routes/takeover');
   const historyRouter    = require('./src/routes/history');
   const selfcmdRouter    = require('./src/routes/selfcmd');
+  const sessionRepairRouter = require('./src/routes/sessionRepair');
 
   // Management of the connections themselves (admin login only). Mounted
   // before the mirrors; it only answers its own few paths and passes the rest on.
@@ -124,6 +129,7 @@ function buildApp() {
     ['takeover', takeoverRouter],
     ['history', historyRouter],
     ['selfcmd', selfcmdRouter],
+    ['session-repair', sessionRepairRouter],
   ];
   // Send routes accept an Idempotency-Key (duplicate send protection, implemented once).
   const idempotent = require('./src/idempotency').middleware;
