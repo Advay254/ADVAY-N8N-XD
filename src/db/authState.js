@@ -133,4 +133,27 @@ async function wipeForPairing(connectionId) {
   await db.query('DELETE FROM gw_auth_state WHERE connection_id = $1', [connectionId]);
 }
 
-module.exports = { useEncryptedPostgresAuthState, wipeForPairing, UPSERT_AND_DELETE_SQL };
+// ── Per-contact session repair (v1.5.5) ─────────────────────────────────
+// Only Signal session records of the named contacts. Credentials, identity keys, pre-keys
+// and every other contact are never matched: the key name must be exactly
+// "session-<digits>.<device number>" for one of the given users.
+const SESSION_KEY = /^session-(\d{5,20})\.(\d{1,4})$/;
+
+async function listSessionKeys(connectionId, users) {
+  const clean = Array.from(new Set((users || []).map(String).filter(u => /^\d{5,20}$/.test(u))));
+  if (!clean.length) return [];
+  const res = await db.query(
+    'SELECT key FROM gw_auth_state WHERE connection_id = $1 AND key LIKE ANY($2::text[])',
+    [connectionId, clean.map(u => `session-${u}.%`)],
+  );
+  return res.rows.map(r => r.key).filter(k => { const m = SESSION_KEY.exec(k); return m && clean.includes(m[1]); });
+}
+
+async function deleteSessionKeys(connectionId, names) {
+  const ok = (names || []).filter(n => SESSION_KEY.test(n));
+  if (!ok.length) return 0;
+  const res = await db.query('DELETE FROM gw_auth_state WHERE connection_id = $1 AND key = ANY($2::text[])', [connectionId, ok]);
+  return res.rowCount === undefined ? ok.length : res.rowCount;
+}
+
+module.exports = { useEncryptedPostgresAuthState, wipeForPairing, listSessionKeys, deleteSessionKeys, SESSION_KEY, UPSERT_AND_DELETE_SQL };
