@@ -167,7 +167,17 @@ async function run(connId, sock, to, text, id, marker) {
     }
   }
   store.addActivity(connId, 'selfcmd', { command: cmd ? cmd.name : 'unknown', result: out.result, target: last4(out.target) });
-  reply(connId, to, out.text, marker);
+  reply(connId, replyTarget(sock, to), out.text, marker);
+}
+
+// Replies go to the connection's own phone-number address (the form Baileys encrypts for the
+// owner's other devices), even when the command arrived under the lid form of the same chat.
+function replyTarget(sock, received) {
+  try {
+    const own = jids.bare((sock && sock.user && sock.user.id) || '');
+    if (jids.isPn(own)) return own;
+  } catch { /* fall back to the address the command came from */ }
+  return received;
 }
 
 // A reply never starts with the marker, so it can never be taken for a command.
@@ -199,4 +209,4 @@ function sweep(now = Date.now()) {
 }
 function drop(connId) { states.delete(connId); }
 
-module.exports = { consider, isOn, sweep, drop, _internals: { states, textOf, parse, isOwnChat } };
+module.exports = { consider, isOn, sweep, drop, _internals: { states, textOf, parse, isOwnChat, replyTarget } };
