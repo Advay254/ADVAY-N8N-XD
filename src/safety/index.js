@@ -911,6 +911,8 @@ class Engine {
       // mistaken for a reply typed by a person on the phone.
       const sentId = spec.pickId ? spec.pickId(result) : result && result.key && result.key.id;
       try { require('../takeover').noteOwnSent(this.connId, sentId); } catch { /* never breaks a send */ }
+      // Kept in memory so a recipient's retry request can be answered (src/resend.js). Never throws.
+      try { require('../resend').noteSent(this.connId, result); } catch { /* never breaks a send */ }
       // Chat history: a queued, in-memory write only. Never awaited, never throws.
       if (spec.history) { try { require('../history').noteSent(this.connId, { to: spec.to, id: sentId, history: spec.history }); } catch { /* never breaks a send */ } }
       this.finish(job, 'sent', result);
