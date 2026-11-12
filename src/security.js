@@ -17,6 +17,7 @@ const PAGE_CSP_BASE = {
   'script-src':      ["'self'"],
   'style-src':       ["'self'", "'unsafe-inline'"],
   'img-src':         ["'self'", 'data:'],
+  'media-src':       ["'self'"],           // the View once page plays video and voice notes from this origin
   'connect-src':     ["'self'"],
   'form-action':     ["'self'"],
   'base-uri':        ["'none'"],
