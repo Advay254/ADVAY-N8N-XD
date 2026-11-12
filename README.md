@@ -8,7 +8,7 @@ Many numbers, one gateway. Signed webhooks in, plain HTTP out, a safety engine i
 
 `Node` &nbsp;|&nbsp; `Express` &nbsp;|&nbsp; `Baileys 6.7.22` &nbsp;|&nbsp; `Postgres` &nbsp;|&nbsp; `Render`
 
-Version 1.5.5
+Version 1.6.1
 
 </div>
 
@@ -23,9 +23,9 @@ Version 1.5.5
 | **Outbound** | Plain HTTP requests with an `X-API-Key` header. Every send passes the safety engine. |
 | **Safety** | Warm-up limits, human-like pacing, a queue, cold outreach rules and a protected pause. Limits can be lowered, never raised. |
 | **Storage** | Postgres holds settings, logins and the saved safety state. Nothing is kept longer than 25 hours except configuration. |
-| **Dashboard** | Phone first. Connections, chats, contacts, groups, status, API reference, safety guide and settings. |
+| **Dashboard** | Phone first. Connections, chats, contacts, groups, status, view once, API reference, safety guide and settings. |
 
-> **Note.** No persistent disk is needed. Everything that must survive a redeploy lives in Postgres.
+> **Note.** No persistent disk is needed. Everything that must survive a redeploy lives in Postgres. The two optional features that keep files (S3 storage and View once) use your own S3 bucket for that. Without S3, View once files sit on the server disk, which a free Render service wipes on every redeploy.
 
 ## Contents
 
@@ -151,9 +151,10 @@ To call the API for a connection, send its key: `X-API-Key: <key>`. The key iden
 |---|---|
 | **Connections** | The list, and a detail page per connection with Overview, Webhook and keys, Activity, Conversations, Auto status and Danger zone tabs. The Conversations tab holds the Message batching card, the Human takeover card, the list of paused chats, the Chat history card and the Self-chat commands card. |
 | **Chats, Contacts, Groups, Status** | Act on one connection at a time, chosen with the switcher in the top bar (the choice is kept in the page address and in the browser). They show a button to the right place when no connection exists or the chosen one is not connected. |
+| **View once** | The view once photos, videos and voice notes kept for 24 hours after they were sent: a thumbnail grid with sender, group or private chat, preview, download and delete, and the switch that turns capture on for the chosen connection. See [View once](#view-once). |
 | **API reference** | Every route with copyable curl and n8n examples. |
 | **Safety guide** | Reads its numbers from the server. |
-| **Settings** | Global values stored in the database (see below), and a read-only card, What is kept and for how long. |
+| **Settings** | Global values stored in the database (see below), the S3 storage for media card, and a read-only card, What is kept and for how long. |
 | **Account** | Who is signed in and when the 6 hour session ends. |
 
 Every send shows its safety result in plain words (sent, queued with the reason and wait, or refused with the reason and retry time), and usage bars show the limits. History is limited to what arrived since the connection started.
@@ -348,7 +349,7 @@ After repeated failures a circuit breaker stops contacting a dead receiver for a
 
 **The delivery log.** `GET /deliveries` returns the last 50 attempts for the connection, newest first: time, event type, delivery id, outcome (`delivered`, `will retry`, `dropped`, `expired`), status code or error class, attempt number and the reason when dropped. It is kept in memory, for at most 25 hours, and never contains message content, request bodies, headers or secrets. The dashboard shows it on the Webhook and keys tab.
 
-Webhook URLs must be `https://` when `BASE_URL` is https, and must not point to a private, loopback, link-local or cloud-metadata address. This is checked when the URL is saved and again on every delivery. `media.url` is a signed link that stops working after 7 minutes. The file itself is deleted after 7 minutes, and an expired or deleted link answers `410` with the error `File expired and deleted. Media is kept for 7 minutes after it is received.`.
+Webhook URLs must be `https://` when `BASE_URL` is https, and must not point to a private, loopback, link-local or cloud-metadata address. This is checked when the URL is saved and again on every delivery. `media.url` is a signed link that stops working after 7 minutes (or after the days you chose, when [S3 storage](#s3-storage-for-media) is on). The file itself is deleted after 7 minutes, and an expired or deleted link answers `410` with the error `File expired and deleted. Media is kept for 7 minutes after it is received.`.
 
 ### Verifying the signature
 
@@ -617,11 +618,38 @@ When a status is deleted, `type` is `protocol` and `deletedMessageId` holds the 
 
 ---
 
+### S3 storage for media
+
+Optional and **off**. By default a downloaded media file lives for 7 minutes and its link stops working then. Switch on S3 storage and the file is uploaded to **your own S3 bucket** instead, and the link in the webhook lasts for the number of days you choose.
+
+Set it up in the dashboard: **Settings, S3 storage for media** (admin login only). Fill in the endpoint, access key ID, secret access key, bucket and region, press **Test connection** (it writes, reads back and deletes a small file), then switch it on and **Save**. It works with Amazon S3 and with S3 compatible providers such as Cloudflare R2, Backblaze B2, DigitalOcean Spaces and MinIO. The secret is stored encrypted and is never shown again.
+
+**Hard limits.** The dashboard can set values only up to these ceilings (in `src/s3/limits.js`, changed only in code): largest file **25 MB** (default 10), keep files at most **30 days** (default 7), total space at most **5000 MB** (default 1000). They keep the feature inside the free tiers of the common providers.
+
+- **Links.** With a **Public URL** set (a public bucket or a CDN) the webhook link is that address plus the file name. Without one the bucket stays private and the link is a gateway link, `/media/s3_<id>.<ext>`, signed like the other media links and valid for the chosen days. It answers with a redirect to a download address made for that request (valid 5 minutes).
+- **Nothing breaks if S3 is unavailable.** A file that is too large, a full bucket (total space reached), an unreachable bucket or a database that is down all fall back to the normal 7 minute local link. The webhook keeps working.
+- **Deleting.** The gateway deletes each file from the bucket at its expiry (a sweep every 5 minutes), then forgets it. Files are kept under the folder `advix/` of the bucket. The table `gw_s3_objects` holds one row per file (name, size, expiry), nothing else.
+- **Changing the bucket.** The bucket, endpoint and region cannot change while files are stored, and the credentials cannot be removed then either, because the gateway needs them to delete the files. Switch S3 off, wait for the files to expire, then change them. A new key for the same bucket can be set at any time.
+- **Endpoints on a private network** are refused, as for webhooks.
+
+### View once
+
+Photos, videos and voice notes sent as "view once" can be kept by the gateway so you can look at them later. **Off for every connection until you switch it on** (dashboard, View once, or `PUT /viewonce/settings`).
+
+- **Capture.** While it is on, a view once item is downloaded the moment it arrives (WhatsApp lets the sender delete it as soon as it is opened, so it cannot be fetched later). Only items received while it is on are kept, and only from other people (never your own messages).
+- **24 hours from sending.** Each item is deleted for good, file, thumbnail and record, 24 hours after the time it was **sent** (not when it arrived). This is fixed and never extended. An item older than 24 hours on arrival is not kept. A sweep runs every 5 minutes.
+- **Encrypted.** The file and the thumbnail are encrypted (AES-256-GCM, key derived from `ENCRYPTION_KEY`) before they are stored. Only someone logged in to the dashboard (or holding the connection's API key) can open them, through the gateway. They are never given a public link.
+- **Where it is stored.** On the server disk by default. If [S3 storage](#s3-storage-for-media) is on and the item fits its limits, it goes (still encrypted) to your bucket instead, and the S3 sweeper also removes it. On a free Render service the disk is wiped on every redeploy, so use S3 if you want items to survive a redeploy.
+- **Limits.** At most 25 MB per file and 200 items per connection. Over either, the item is not kept (a warning is logged).
+- **Dashboard page.** View once, in the sidebar: a thumbnail grid (photos, videos and voice notes, with filter tabs), the sender's name and number, the group name or "Private chat", the time sent and how long is left. Preview in place, download, or delete before the 24 hours are over.
+- **Thumbnails** are the small preview WhatsApp sends with the message, so they are low resolution. A voice note has no thumbnail. The full file is available on Preview and Download.
+- Keep only what you have the right to keep. Switch it on only where that applies.
+
 ## 10. Data retention
 
 **The rule: nothing is kept longer than 25 hours, in memory or in the database, except settings and configuration and the declared exceptions below.**
 
-Three shorter rules sit inside it: a failed webhook delivery is kept at most 5 minutes, downloaded media is deleted after 7 minutes, and an idempotency key is remembered for 3 minutes.
+Three shorter rules sit inside it: a failed webhook delivery is kept at most 5 minutes, downloaded media is deleted after 7 minutes (unless you switch on [S3 storage](#s3-storage-for-media), which keeps it in your own bucket for the days you choose, at most 30), and an idempotency key is remembered for 3 minutes.
 
 One registry (`src/retention.js`) declares the maximum age of every stored item. One sweep runs at startup and then every hour and enforces them. An item without a declared age, or a database table without a declared retention, is reported as an error in the log at startup. The sweep refuses to delete from configuration tables, by an explicit list of tables and columns that are never swept.
 
@@ -632,7 +660,7 @@ The same list is available to the admin login at `GET /settings/retention` and i
 | Failed webhook deliveries waiting for a retry | Memory | 5 minutes |
 | Webhook delivery log (50 attempts, no content) | Memory | 25 hours |
 | Idempotency keys | Memory | 3 minutes |
-| Downloaded inbound media and its links | Disk | 7 minutes |
+| Downloaded inbound media and its links | Disk | 7 minutes (or the S3 days below, when S3 storage is on) |
 | Recent messages, received statuses, activity list | Memory | 25 hours |
 | Ids of messages already handled | Memory | 25 hours |
 | Send counters for the daily and hourly limits | Memory and saved state | 24 hours |
@@ -646,6 +674,8 @@ The same list is available to the admin login at `GET /settings/retention` and i
 | Human takeover pauses and ids of messages the gateway sent | Memory and database (`gw_chat_pauses`) | 25 hours at most; a row is removed as soon as its pause ends |
 | Self-chat commands: ids already handled, command times, numbered lists | Memory only | 10 minutes to 1 hour; cleared by the sweep |
 | Messages the gateway sent (content only, never file bytes, at most 50 per chat, 200 chats, 3000 in all) and the retry request counters | Memory only | 25 hours; cleared by the sweep |
+| View once items (only when switched on): encrypted file, thumbnail and record (`gw_viewonce`) | Disk or your S3 bucket, and database | 24 hours after the item was sent; the record is swept at 25 hours as a backstop |
+| Records of files in your S3 bucket (`gw_s3_objects`), only when S3 storage is on | Database | Until the file's expiry, at most 30 days (declared exception, see below) |
 | Short caches and counters (groups list, privacy setting, device list, decrypted secret, rate limits, login attempts) | Memory | 1 minute to 25 hours |
 
 **Declared exceptions**
@@ -655,6 +685,7 @@ The same list is available to the admin login at `GET /settings/retention` and i
 | Connection configuration and settings (`gw_connections`, `gw_meta`, `gw_auth_state`, `gw_leases`) | Settings and configuration. `gw_auth_state` is the encrypted WhatsApp login, and deleting it would log the number out. |
 | Known senders list (inside `gw_safety_state`) | Saved so people who wrote to this number are not treated as strangers after a restart. Up to 5000 numbers per connection. No message time older than 25 hours is kept: older times are replaced by a plain "known" mark. |
 | Contacts, chats and phone number pairs | Address book data, not events. Memory only, never written to the database, limited by count and rebuilt from WhatsApp after a restart. |
+| Media files in your S3 bucket and their records (`gw_s3_objects`) | Only when you switch S3 storage on. Each file is deleted from the bucket at its expiry, after the days you chose (never more than 30), and the total stays under the space you chose. The bucket is yours; the gateway keeps one row per file and no content. |
 | Secrets registered for hiding in logs | Needed while the process runs. Never written anywhere. |
 
 ---
@@ -816,6 +847,20 @@ See [Human takeover](#human-takeover) for what it does.
 
 See [Chat history](#chat-history) for what it does.
 
+### View once
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/viewonce/settings` | `enabled`, `keepHours` (24) and the limits |
+| PUT | `/viewonce/settings` | `enabled` (true or false) |
+| GET | `/viewonce?kind=image&limit=100` | The kept items, newest first. `kind` is `image`, `video` or `audio` (optional). Each item has `id`, `kind`, `mimetype`, `size`, `caption`, `sender` (`name`, `phone`, `jid`), `chat` (`isGroup`, `name`: the group name, or "Private chat"), `sentAt`, `expiresAt` |
+| GET | `/viewonce/:id/thumb` | The thumbnail (JPEG), when there is one |
+| GET | `/viewonce/:id/file` | The file. Add `?download=1` to save it. Range requests work for video |
+| DELETE | `/viewonce/:id` | Delete one item now |
+| DELETE | `/viewonce` | Delete every item of the connection now |
+
+All are also under `/sessions/:name/viewonce` for the dashboard login. See [View once](#view-once) for what it does.
+
 ### Self-chat commands
 
 | Method | Path | What it does |
@@ -847,7 +892,11 @@ See [Self-chat commands](#self-chat-commands) for what it does.
 
 | Method | Endpoint | Notes |
 |---|---|---|
-| GET | `/settings` | Current values, allowed ranges, the fixed media retention (7 minutes) and the notices the dashboard shows |
+| GET | `/settings` | Current values, allowed ranges, the fixed media retention (7 minutes, unless S3 storage is on) and the notices the dashboard shows |
+| GET | `/settings/s3` | The S3 storage settings (never the secret), the hard ceilings and the space used |
+| PUT | `/settings/s3` | Change S3 settings: `enabled`, `endpoint`, `region`, `bucket`, `accessKeyId`, `secretAccessKey` (blank keeps the saved one), `publicUrl`, `forcePathStyle`, `maxFileMb`, `retentionDays`, `maxTotalMb`. Values above the hard ceilings are refused. The bucket, endpoint and region cannot change while files are stored (409) |
+| POST | `/settings/s3/test` | Writes, reads back and deletes a small file using the given settings (or the saved ones). Answers with a plain reason when it fails |
+| DELETE | `/settings/s3` | Removes the saved credentials. Refused (409) while files are stored |
 | PUT | `/settings` | Body `{ maxConnections?, maxMediaMb?, webhookRetries? }`. Values outside the ranges are refused. |
 | GET | `/settings/retention` | Read-only inventory of everything stored: where it lives, its maximum age, and whether it is a declared exception |
 | GET | `/settings/safety-limits` | The built-in safety limits (the same content as `/safety/limits`, without needing a connection). Used by the Safety guide. |
@@ -920,6 +969,8 @@ Take the number as you would save it with a country code, then delete the `+`. A
 
 | Version | Changes | Database |
 |---|---|---|
+| **1.6.1** | View once page: optional capture of view once photos, videos and voice notes (off by default, per connection), kept encrypted for 24 hours after they were sent, then deleted for good. Dashboard page with a thumbnail grid, sender, group or private chat, preview, download and delete; stored on the disk or, when S3 storage is on, in your bucket. The dashboard's security policy gains `media-src 'self'` so the video and voice players work. No new dependency. | New table `gw_viewonce` (additive, created automatically). |
+| **1.6.0** | Optional S3 storage for media (off by default), configured in the dashboard Settings (admin login only). Downloaded media goes to your own S3 compatible bucket and its link lasts for the days you choose, with hard ceilings of 25 MB per file, 30 days and 5000 MB in total. Falls back to the normal 7 minute link whenever S3 is off, full, unreachable or the file is too large. Expired files are deleted from the bucket automatically. No new dependency. | New table `gw_s3_objects` (additive, created automatically). |
 | **1.5.5** | Fix release for "Waiting for this message" on messages the gateway sends. Sent messages are kept (content only, 25 hours) so WhatsApp retry requests can be answered. Libsignal session objects are filtered out of the logs. The device list cache expires after 5 minutes. Self-chat replies use the phone number address. New `POST /session-repair` per contact and a button in the Conversations tab. Retry counters in `GET /safety` and in the Overview tab. | None. No new column or table. |
 | **1.5.4** | Optional self-chat commands per connection (off by default): control the gateway by writing a command that starts with a marker (`!!` by default) in your own "Message yourself" chat. Commands: help, status, pause, resume, paused, humanonly, autostatus, batching, takeover. Replies are plain text with their own limit of 60 per day. `GET` and `PUT /selfcmd/settings`, and a Self-chat commands card in the Conversations tab. | New column `self_commands` on `gw_connections` (additive, created automatically). No new table. |
 | **1.5.3** | Optional chat history per connection (off by default): the last 12 messages of each personal chat are kept for 25 hours, text encrypted, and read through `GET /history` (for example as an n8n AI agent tool). `DELETE /history`, `GET` and `PUT /history/settings`, and a Chat history card in the Conversations tab. | New column `chat_history` on `gw_connections` and new table `gw_chat_history` (both additive, created automatically). |
