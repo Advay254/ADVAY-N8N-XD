@@ -14,6 +14,7 @@ const takeover              = require('./takeover');
 const history               = require('./history');
 const selfcmd               = require('./selfcmd');
 const resend                = require('./resend');
+const viewonce              = require('./viewonce');
 
 // [PATCH] Baileys WAMessageStatus ack levels, mapped to the same terms
 // WhatsApp's own UI uses: single grey tick (sent), double grey (delivered),
@@ -181,6 +182,14 @@ function handleEvents(sock, connId) {
           safety.noteGroupSeen(connId, [who, message.key.participantAlt, store.pnForLid(connId, who), store.lidForPn(connId, who)].filter(Boolean), toMs(message.messageTimestamp));
         }
 
+        // View once (off unless switched on for this connection): the photo, video or voice note is
+        // kept encrypted for 24 hours after it was sent. It runs on its own and never delays the message.
+        if (!message.key.fromMe && jid !== 'status@broadcast' && viewonce.isOn(connId) && viewonce.detect(message.message)) {
+          const senderJid = jidNormalizedUser(message.key.participant || jid);
+          Promise.resolve().then(() => phoneOf(sock, connId, senderJid, [message.key.participantAlt, message.key.remoteJidAlt]))
+            .catch(() => null).then((phone) => viewonce.capture(sock, connId, message, { phone })).catch(() => {});
+        }
+
         // Chat history: stored at once, whatever takeover or batching do with the event.
         if (!message.key.fromMe) historyCapture(sock, message);
 
@@ -314,7 +323,7 @@ function safeNormalize(jid) {
   try { return jid ? jidNormalizedUser(jid) : ''; } catch { return jid || ''; }
 }
 
-// ── Phone numbers and lid identifiers ─────────────────────────────────
+// ── Phone numbers and lid identifiers ────────────────────────────────────────────────────
 // Newer WhatsApp versions can address a person by a "lid" instead of a phone
 // number. Where Baileys exposes the phone-based form (alternative fields on the
 // message key, a mapping store, or its own lid mapping) it is used, so
@@ -408,7 +417,7 @@ function toMs(ts, allowZero) {
   return n * 1000;
 }
 
-// ── Message content helpers ───────────────────────────────────────────
+// ── Message content helpers ────────────────────────────────────────────────────────────
 // Containers that only wrap the real message.
 const WRAPPERS = [
   'ephemeralMessage', 'viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension',
