@@ -19,6 +19,9 @@
 //             unused media is never kept, so nothing piles up on the disk.
 //   S3        Optionally (Settings, S3 storage) a file is uploaded to the owner's bucket and its link
 //             lasts for the chosen days instead (src/objectMedia.js). Any problem falls back to the above.
+//   Shared    A message that is handled twice at the same moment (a view once photo is kept by the
+//             View once page and also delivered to the webhook) is downloaded and stored ONCE. Both
+//             callers get the same result.
 
 const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 const fs     = require('fs');
@@ -47,7 +50,7 @@ const TYPE_INFO = {
   stickerMessage:  { dlType: 'sticker',  ext: 'webp' },
 };
 
-// ── Limited concurrency ───────────────────────────────────────────────────
+// ── Limited concurrency ───────────────────────────────────────────────────────────
 const MAX_CONCURRENT = 3;
 const MAX_WAITING    = 30;
 let active = 0;
@@ -71,7 +74,7 @@ async function withMediaSlot(fn) {
   try { return await fn(); } finally { releaseSlot(); }
 }
 
-// ── Signed links ───────────────────────────────────────────────────────────
+// ── Signed links ──────────────────────────────────────────────────────────────────
 const NAME_PATTERN = /^[a-f0-9]{32}\.[a-z0-9]{1,8}$/;
 let linkKey = null;
 function key() { return linkKey || (linkKey = appCrypto.deriveKey('gw-media-link-v1')); }
@@ -123,7 +126,7 @@ async function serveMedia(req, res) {
   res.sendFile(file, { dotfiles: 'deny' }, (err) => { if (err && !res.headersSent) res.status(410).json(EXPIRED_BODY); });
 }
 
-// ── Inbound download ──────────────────────────────────────────────────────────
+// ── Inbound download ──────────────────────────────────────────────────────────────────────
 function declaredLength(raw) {
   if (!raw) return 0;
   if (typeof raw === 'object') {
@@ -159,7 +162,7 @@ function limitStream(maxBytes) {
   });
 }
 
-async function downloadMedia(message, maxBytes) {
+async function downloadMediaOnce(message, maxBytes) {
   const msgContent =
     message.message?.ephemeralMessage?.message ||
     message.message?.viewOnceMessage?.message  ||
@@ -207,7 +210,7 @@ async function downloadMedia(message, maxBytes) {
     let expiresInSeconds = setting.MEDIA_LINK_TTL_SEC;
     const stored = await require('./objectMedia').offload({ filePath: finalPath, mimetype: mediaMsg.mimetype, ext: name.split('.').pop(), size });
     if (stored) { url = stored.url; expiresInSeconds = stored.expiresInSeconds; fsp.unlink(finalPath).catch(() => {}); }
-    return {
+    const out = {
       type: dlType,
       mimetype: mediaMsg.mimetype || 'application/octet-stream',
       filename: cleanDisplayName(mediaMsg.fileName, name),
@@ -216,6 +219,9 @@ async function downloadMedia(message, maxBytes) {
       expiresInSeconds,
       base64,
     };
+    // The bucket key of the stored file, for the View once page. Not enumerable, so it never reaches a webhook payload.
+    if (stored && stored.key) Object.defineProperty(out, '_stored', { value: { key: stored.key }, enumerable: false });
+    return out;
   } catch (err) {
     fsp.unlink(tmpPath).catch(() => {});
     if (err && err.code === 'TOO_LARGE') {
@@ -228,7 +234,25 @@ async function downloadMedia(message, maxBytes) {
   }
 }
 
-// ── Outbound: download a URL on the server ────────────────────────────────────────────────
+// The same message asked for twice within a short time shares one download and one upload.
+const SHARE_MS = 45_000;
+const SHARE_MAX = 25;
+const shared = new Map();   // "chat|message id|limit" -> promise of the result
+function downloadMedia(message, maxBytes) {
+  const id = message && message.key && message.key.id;
+  if (!id) return downloadMediaOnce(message, maxBytes);
+  const k = `${message.key.remoteJid || ''}|${id}|${maxBytes}`;
+  const hit = shared.get(k);
+  if (hit) return hit;
+  const p = downloadMediaOnce(message, maxBytes);
+  shared.set(k, p);
+  if (shared.size > SHARE_MAX) shared.delete(shared.keys().next().value);
+  const t = setTimeout(() => { if (shared.get(k) === p) shared.delete(k); }, SHARE_MS);
+  if (t.unref) t.unref();
+  return p;
+}
+
+// ── Outbound: download a URL on the server ────────────────────────────────────────────────────────
 // Returns { buffer, mimetype }. The size limit and a timeout apply, and the
 // URL goes through the same SSRF checks as webhooks (including every redirect).
 async function fetchUrlMedia(url, maxBytes) {
@@ -250,7 +274,7 @@ async function fetchUrlMedia(url, maxBytes) {
   });
 }
 
-// ── Outbound: multipart uploads with a per-connection limit ───────────────────
+// ── Outbound: multipart uploads with a per-connection limit ───────────────────────────────────────
 const uploadSlots = { active: 0, max: 4 };
 
 function uploadSingleFile(req, res, next) {
@@ -278,7 +302,7 @@ function uploadSingleFile(req, res, next) {
   });
 }
 
-// ── Outbound audio and voice notes ───────────────────────────────────────────────────
+// ── Outbound audio and voice notes ───────────────────────────────────────────────────────────
 // WhatsApp plays a voice note only when it is Ogg Opus with the mimetype
 // "audio/ogg; codecs=opus". Anything else (mp3, m4a, wav, a wrong mimetype such
 // as application/octet-stream) is accepted by WhatsApp's servers, so the send
@@ -311,7 +335,7 @@ function prepareAudio(buffer, declaredMime, wantVoiceNote) {
     'Convert it before sending, for example: ffmpeg -i in.mp3 -c:a libopus -b:a 32k -ar 48000 -ac 1 out.ogg. WhatsApp would otherwise accept it and never show it. To send it as an ordinary audio file instead, use ptt=false.');
 }
 
-// ── Cleanup ────────────────────────────────────────────────────────────
+// ── Cleanup ─────────────────────────────────────────────────────────────────────
 // Everything older than 7 minutes (partial downloads included) is deleted.
 async function cleanupOldMedia(maxAgeMs = MEDIA_KEEP_MS) {
   try {

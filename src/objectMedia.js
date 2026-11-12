@@ -14,6 +14,8 @@
 //   registry  every object is recorded in gw_s3_objects with its expiry. The sweeper
 //             (every 5 minutes, and with the hourly retention sweep) deletes expired
 //             objects from the bucket and then the row.
+//   view once offload() also returns the bucket key, which the View once page records
+//             so it can show and delete the same stored file (v1.6.2).
 
 const fs     = require('fs/promises');
 const crypto = require('crypto');
@@ -34,7 +36,7 @@ let linkKey = null;
 const key = () => linkKey || (linkKey = appCrypto.deriveKey('gw-media-link-v1'));
 const sign = (name, exp) => crypto.createHmac('sha256', key()).update(`s3:${name}.${exp}`).digest('hex');
 
-// ── Space accounting ──────────────────────────────────────────────────
+// ── Space accounting ───────────────────────────────────────────────────────────────
 let used = { at: 0, bytes: 0, objects: 0 };
 let reserved = 0;   // bytes of uploads in progress, so parallel uploads cannot overshoot the cap
 
@@ -58,7 +60,7 @@ function warnOnce(msg, extra) {
   log.warn(msg, extra);
 }
 
-// ── Storing ───────────────────────────────────────────────────────────
+// ── Storing ──────────────────────────────────────────────────────────────────────
 // Returns the cfg when a file of this size may go to S3 now, else null.
 async function admit(size) {
   if (!db.isReady()) return null;
@@ -102,21 +104,21 @@ function linkFor(cfg, up, ext) {
   return `${setting.BASE_URL}/media/${name}?exp=${exp}&sig=${sign(name, exp)}`;
 }
 
-// Called by media.js with a file already on disk. Returns { url, expiresInSeconds } or null (keep the local link).
+// Called by media.js with a file already on disk. Returns { url, expiresInSeconds, key } or null (keep the local link).
 async function offload({ filePath, mimetype, ext, size }) {
   try {
     const cfg = await admit(size);
     if (!cfg) return null;
     const buffer = await fs.readFile(filePath);
     const up = await put(cfg, { buffer, ext, mimetype: mimetype || 'application/octet-stream', purpose: 'media', ttlMs: cfg.retentionDays * DAY });
-    return { url: linkFor(cfg, up, ext), expiresInSeconds: Math.round((up.expiresAt - Date.now()) / 1000) };
+    return { url: linkFor(cfg, up, ext), expiresInSeconds: Math.round((up.expiresAt - Date.now()) / 1000), key: up.key };
   } catch (err) {
     warnOnce('A file could not be sent to S3, so it uses the normal 7 minute link.', { message: err && err.message });
     return null;
   }
 }
 
-// ── Serving a gateway link ────────────────────────────────────────────
+// ── Serving a gateway link ───────────────────────────────────────────────────
 const GONE = { success: false, error: 'File expired and deleted. It was kept in storage for the configured number of days.' };
 
 // GET /media/s3_<id>.<ext>?exp=..&sig=.. -> 302 to a short lived download address
@@ -135,7 +137,7 @@ async function serve(req, res) {
   return res.redirect(302, url);
 }
 
-// ── Expiry ────────────────────────────────────────────────────────────
+// ── Expiry ──────────────────────────────────────────────────────────────────
 let sweeping = false;
 async function sweep() {
   if (sweeping || !db.isReady()) return 0;

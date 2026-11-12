@@ -1,4 +1,4 @@
-// View once: photos, videos and voice notes sent as "view once", kept encrypted for 24 hours after
+// View once: photos, videos and voice notes sent as "view once", kept in your S3 bucket for 24 hours after
 // they were sent. Thumbnail grid, preview, download and delete. Off until switched on per connection.
 
 import {
@@ -58,12 +58,14 @@ export async function renderViewOnce(tabId) {
       const s = await api.get(conn(name, '/viewonce/settings'));
       const sw = switchRow({
         title: 'Keep view once media', checked: s.enabled,
-        help: `When on, a view once photo, video or voice note is downloaded the moment it arrives and kept, encrypted, for ${s.keepHours} hours after it was sent. Then it is deleted for good. Only people logged in to this dashboard can open it. Turn it on only where you have the right to keep what people send you.`,
+        help: `When on, a view once photo, video or voice note is downloaded the moment it arrives and kept in your S3 bucket for ${s.keepHours} hours after it was sent. Then it is deleted for good. Only people logged in to this dashboard can open it. Turn it on only where you have the right to keep what people send you.`,
         onChange: async (on) => {
-          try { await api.put(conn(name, '/viewonce/settings'), { enabled: on }); toast(on ? 'View once capture is on.' : 'View once capture is off.'); loadItems(); }
+          try { await api.put(conn(name, '/viewonce/settings'), { enabled: on }); toast(on ? 'View once capture is on.' : 'View once capture is off.'); loadSettings(); loadItems(); }
           catch (e) { sw.input.checked = !on; toast(errorMessage(e), 'error'); }
         } });
-      mount(top, sw.row, s.enabled ? null : banner('info', 'Capture is off', 'Nothing is kept until you switch it on. It only catches view once media that arrives while it is on, because WhatsApp lets the sender delete it as soon as it is opened.'));
+      mount(top, sw.row,
+        s.s3Ready ? null : banner('danger', 'S3 storage is off', 'View once files are kept in your S3 bucket. Turn on S3 storage in Settings (and press Test connection), otherwise nothing can be kept.'),
+        s.enabled ? null : banner('info', 'Capture is off', 'Nothing is kept until you switch it on. It only catches view once media that arrives while it is on, because WhatsApp lets the sender delete it as soon as it is opened.'));
     } catch (e) { mount(top, errorState(errorMessage(e), loadSettings)); }
   }
 
