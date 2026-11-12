@@ -22,6 +22,9 @@ const safety = require('../safety');
 
 globalSettings.start();
 
+// S3 storage settings (v1.6.0), admin login only.
+router.use('/s3', requireAdmin, require('./s3'));
+
 function body() {
   const database = db.publicState();
   return {
