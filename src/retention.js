@@ -25,7 +25,7 @@ const MIN = 60 * SEC;
 const HOUR = C.HOUR;
 const MAX_AGE_MS = C.EVENT_RETENTION_MS;   // 25 hours
 
-// ── Database tables ───────────────────────────────────────────────────
+// ── Database tables ──────────────────────────────────────────────────────────────
 // Swept: rows older than the cutoff are deleted. `column` is the timestamp.
 const SWEPT_TABLES = Object.freeze([
   Object.freeze({ table: 'gw_auto_status',  column: 'posted_at', label: 'Automatic status schedule' }),
@@ -52,9 +52,11 @@ const NEVER_SWEPT = Object.freeze({
     columns: Object.freeze(['connection_id', 'owner_id', 'expires_at', 'updated_at']) }),
   gw_safety_state: Object.freeze({ why: 'The saved safety engine state, one row per connection. The engine trims what is inside it by age (see the safety items); the list of known senders is a declared exception.',
     columns: Object.freeze(['connection_id', 'state', 'updated_at']) }),
+  gw_s3_objects:   Object.freeze({ why: 'One row per file kept in the S3 bucket, with its expiry. The S3 sweeper deletes the file from the bucket and then the row when it expires (at most 30 days, the hard ceiling in src/s3/limits.js). Never deleted by age alone, so a file can never be left in the bucket without a row.',
+    columns: Object.freeze(['key', 'purpose', 'size', 'created_at', 'expires_at']) }),
 });
 
-// ── Declarations ──────────────────────────────────────────────────────
+// ── Declarations ─────────────────────────────────────────────────────────────────
 const items = [];
 
 // declare({ id, label, where: 'memory' | 'database' | 'disk', maxAgeMs, prune?,
@@ -162,6 +164,11 @@ function declareAll() {
   declare({ id: 'counters.login', label: 'Failed dashboard login counters and signed-out session ids', where: 'memory', maxAgeMs: 15 * MIN,
     prune: lazy('./adminAuth', (m, now) => m.sweep(now)) });
 
+  // S3 storage (v1.6.0), only when the owner switches it on in Settings.
+  declare({ id: 's3.objects', label: 'Media files kept in the owner\'s S3 bucket', where: 'database', exception: true,
+    reason: 'Only when S3 storage is switched on in Settings. Each file is deleted from the bucket when its expiry passes, after the number of days chosen in Settings (never more than 30, the hard ceiling), and the total size stays under the chosen limit. The bucket belongs to the owner. The gateway keeps only a row per file (gw_s3_objects).',
+    prune: lazy('./objectMedia', (m) => m.sweep()) });
+
   // Configuration
   declare({ id: 'config.connections', label: 'Connection configuration and settings', where: 'database', exception: true,
     reason: 'Settings and configuration are exempt from the 25 hour rule. This covers gw_connections, gw_meta, gw_auth_state (the encrypted WhatsApp login) and gw_leases (one short-lived row per connection).' });
@@ -169,7 +176,7 @@ function declareAll() {
     reason: 'Needed to keep secrets out of the logs while the process runs. Never written anywhere.' });
 }
 
-// ── Sweep ─────────────────────────────────────────────────────────────
+// ── Sweep ───────────────────────────────────────────────────────────────────
 function assertSweepable(table, column) {
   if (Object.prototype.hasOwnProperty.call(NEVER_SWEPT, table)) {
     throw new Error(`Retention: refusing to delete from configuration table ${table}.`);
@@ -233,7 +240,7 @@ async function checkTables(dbPool) {
   }
 }
 
-// ── Inventory (read-only) ─────────────────────────────────────────────
+// ── Inventory (read-only) ─────────────────────────────────────────────────
 const label = (ms) => {
   if (ms === null) return 'Not limited by age (declared exception)';
   if (ms % HOUR === 0) { const h = ms / HOUR; return `${h} hour${h === 1 ? '' : 's'}`; }
@@ -257,7 +264,7 @@ function inventory() {
   };
 }
 
-// ── Lifecycle ─────────────────────────────────────────────────────────
+// ── Lifecycle ───────────────────────────────────────────────────────────────
 let timer = null;
 let started = false;
 
