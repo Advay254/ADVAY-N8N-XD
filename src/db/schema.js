@@ -151,6 +151,17 @@ const STATEMENTS = [
   // v1.5.4: self-chat commands. A new column with a safe default (empty means OFF).
   // Nothing else is stored in the database for this feature.
   `ALTER TABLE gw_connections ADD COLUMN IF NOT EXISTS self_commands JSONB NOT NULL DEFAULT '{}'::jsonb`,
+
+  // v1.6.0: S3 storage. One row per object kept in the bucket, so the gateway can delete each at its
+  // expiry. No credentials or content are stored here (the S3 settings are in gw_meta).
+  `CREATE TABLE IF NOT EXISTS gw_s3_objects (
+     key         TEXT PRIMARY KEY,
+     purpose     TEXT NOT NULL,
+     size        BIGINT NOT NULL,
+     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+     expires_at  TIMESTAMPTZ NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS gw_s3_objects_expires_idx ON gw_s3_objects (expires_at)`,
 ];
 
 async function applySchema() {

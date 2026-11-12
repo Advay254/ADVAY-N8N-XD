@@ -17,6 +17,8 @@
 //   Cleanup   Every inbound file is deleted 7 minutes after it was received and
 //             its link stops working then (answering 410 "expired and deleted"):
 //             unused media is never kept, so nothing piles up on the disk.
+//   S3        Optionally (Settings, S3 storage) a file is uploaded to the owner's bucket and its link
+//             lasts for the chosen days instead (src/objectMedia.js). Any problem falls back to the above.
 
 const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 const fs     = require('fs');
@@ -45,7 +47,7 @@ const TYPE_INFO = {
   stickerMessage:  { dlType: 'sticker',  ext: 'webp' },
 };
 
-// ── Limited concurrency ───────────────────────────────────────────────
+// ── Limited concurrency ───────────────────────────────────────────────────
 const MAX_CONCURRENT = 3;
 const MAX_WAITING    = 30;
 let active = 0;
@@ -69,7 +71,7 @@ async function withMediaSlot(fn) {
   try { return await fn(); } finally { releaseSlot(); }
 }
 
-// ── Signed links ──────────────────────────────────────────────────────
+// ── Signed links ───────────────────────────────────────────────────────────
 const NAME_PATTERN = /^[a-f0-9]{32}\.[a-z0-9]{1,8}$/;
 let linkKey = null;
 function key() { return linkKey || (linkKey = appCrypto.deriveKey('gw-media-link-v1')); }
@@ -101,6 +103,8 @@ const SERVE_TYPES = {
 // GET /media/:name
 async function serveMedia(req, res) {
   const { name } = req.params;
+  // A file kept in the owner's S3 bucket: a signed gateway link that redirects to the bucket (src/objectMedia.js).
+  if (name.startsWith('s3_')) return require('./objectMedia').serve(req, res);
   const state = checkLink(name, req.query.exp, req.query.sig);
   if (state === 'invalid') return res.status(404).end();
   // A genuine link that is past its time, or whose file is already gone, says so.
@@ -119,7 +123,7 @@ async function serveMedia(req, res) {
   res.sendFile(file, { dotfiles: 'deny' }, (err) => { if (err && !res.headersSent) res.status(410).json(EXPIRED_BODY); });
 }
 
-// ── Inbound download ──────────────────────────────────────────────────
+// ── Inbound download ──────────────────────────────────────────────────────────
 function declaredLength(raw) {
   if (!raw) return 0;
   if (typeof raw === 'object') {
@@ -136,7 +140,7 @@ function safeExt(mimetype, fallback) {
 }
 
 function cleanDisplayName(name, fallback) {
-  const s = String(name || '').replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '').replace(/[\\/]+/g, '_').trim();
+  const s = String(name || '').replace(/[\u0000-\u001F\u007F‪-‮⁦-⁩]/g, '').replace(/[\\/]+/g, '_').trim();
   return (s || fallback).slice(0, 150);
 }
 
@@ -197,13 +201,19 @@ async function downloadMedia(message, maxBytes) {
     if (dlType === 'image' && size < 2 * 1024 * 1024) {
       base64 = (await fsp.readFile(finalPath)).toString('base64');
     }
+    // With S3 storage switched on (Settings), the file goes to the bucket and its link lasts for the
+    // chosen number of days. Anything that stops that (off, full, too large, unreachable) keeps the 7 minute local link.
+    let url = signedUrl(name);
+    let expiresInSeconds = setting.MEDIA_LINK_TTL_SEC;
+    const stored = await require('./objectMedia').offload({ filePath: finalPath, mimetype: mediaMsg.mimetype, ext: name.split('.').pop(), size });
+    if (stored) { url = stored.url; expiresInSeconds = stored.expiresInSeconds; fsp.unlink(finalPath).catch(() => {}); }
     return {
       type: dlType,
       mimetype: mediaMsg.mimetype || 'application/octet-stream',
       filename: cleanDisplayName(mediaMsg.fileName, name),
       fileSize: size,
-      url: signedUrl(name),
-      expiresInSeconds: setting.MEDIA_LINK_TTL_SEC,
+      url,
+      expiresInSeconds,
       base64,
     };
   } catch (err) {
@@ -218,7 +228,7 @@ async function downloadMedia(message, maxBytes) {
   }
 }
 
-// ── Outbound: download a URL on the server ────────────────────────────
+// ── Outbound: download a URL on the server ────────────────────────────────────────────────
 // Returns { buffer, mimetype }. The size limit and a timeout apply, and the
 // URL goes through the same SSRF checks as webhooks (including every redirect).
 async function fetchUrlMedia(url, maxBytes) {
@@ -240,7 +250,7 @@ async function fetchUrlMedia(url, maxBytes) {
   });
 }
 
-// ── Outbound: multipart uploads with a per-connection limit ───────────
+// ── Outbound: multipart uploads with a per-connection limit ───────────────────
 const uploadSlots = { active: 0, max: 4 };
 
 function uploadSingleFile(req, res, next) {
@@ -268,7 +278,7 @@ function uploadSingleFile(req, res, next) {
   });
 }
 
-// ── Outbound audio and voice notes ────────────────────────────────────
+// ── Outbound audio and voice notes ───────────────────────────────────────────────────
 // WhatsApp plays a voice note only when it is Ogg Opus with the mimetype
 // "audio/ogg; codecs=opus". Anything else (mp3, m4a, wav, a wrong mimetype such
 // as application/octet-stream) is accepted by WhatsApp's servers, so the send
@@ -301,7 +311,7 @@ function prepareAudio(buffer, declaredMime, wantVoiceNote) {
     'Convert it before sending, for example: ffmpeg -i in.mp3 -c:a libopus -b:a 32k -ar 48000 -ac 1 out.ogg. WhatsApp would otherwise accept it and never show it. To send it as an ordinary audio file instead, use ptt=false.');
 }
 
-// ── Cleanup ───────────────────────────────────────────────────────────
+// ── Cleanup ────────────────────────────────────────────────────────────
 // Everything older than 7 minutes (partial downloads included) is deleted.
 async function cleanupOldMedia(maxAgeMs = MEDIA_KEEP_MS) {
   try {
