@@ -36,7 +36,7 @@ let linkKey = null;
 const key = () => linkKey || (linkKey = appCrypto.deriveKey('gw-media-link-v1'));
 const sign = (name, exp) => crypto.createHmac('sha256', key()).update(`s3:${name}.${exp}`).digest('hex');
 
-// ── Space accounting ───────────────────────────────────────────────────────────────
+// ── Space accounting ──────────────────────────────────────────────
 let used = { at: 0, bytes: 0, objects: 0 };
 let reserved = 0;   // bytes of uploads in progress, so parallel uploads cannot overshoot the cap
 
@@ -60,7 +60,7 @@ function warnOnce(msg, extra) {
   log.warn(msg, extra);
 }
 
-// ── Storing ──────────────────────────────────────────────────────────────────────
+// ── Storing ───────────────────────────────────────────────────────────────
 // Returns the cfg when a file of this size may go to S3 now, else null.
 async function admit(size) {
   if (!db.isReady()) return null;
@@ -118,7 +118,7 @@ async function offload({ filePath, mimetype, ext, size }) {
   }
 }
 
-// ── Serving a gateway link ───────────────────────────────────────────────────
+// ── Serving a gateway link ─────────────────────────────────────
 const GONE = { success: false, error: 'File expired and deleted. It was kept in storage for the configured number of days.' };
 
 // GET /media/s3_<id>.<ext>?exp=..&sig=.. -> 302 to a short lived download address
@@ -137,7 +137,7 @@ async function serve(req, res) {
   return res.redirect(302, url);
 }
 
-// ── Expiry ──────────────────────────────────────────────────────────────────
+// ── Expiry ───────────────────────────────────────────────────────────────
 let sweeping = false;
 async function sweep() {
   if (sweeping || !db.isReady()) return 0;

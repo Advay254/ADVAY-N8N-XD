@@ -50,7 +50,7 @@ const TYPE_INFO = {
   stickerMessage:  { dlType: 'sticker',  ext: 'webp' },
 };
 
-// ── Limited concurrency ───────────────────────────────────────────────────────────
+// ── Limited concurrency ───────────────────────────────────────────────────
 const MAX_CONCURRENT = 3;
 const MAX_WAITING    = 30;
 let active = 0;
@@ -74,7 +74,7 @@ async function withMediaSlot(fn) {
   try { return await fn(); } finally { releaseSlot(); }
 }
 
-// ── Signed links ──────────────────────────────────────────────────────────────────
+// ── Signed links ────────────────────────────────────────────────────────────
 const NAME_PATTERN = /^[a-f0-9]{32}\.[a-z0-9]{1,8}$/;
 let linkKey = null;
 function key() { return linkKey || (linkKey = appCrypto.deriveKey('gw-media-link-v1')); }
@@ -126,7 +126,7 @@ async function serveMedia(req, res) {
   res.sendFile(file, { dotfiles: 'deny' }, (err) => { if (err && !res.headersSent) res.status(410).json(EXPIRED_BODY); });
 }
 
-// ── Inbound download ──────────────────────────────────────────────────────────────────────
+// ── Inbound download ───────────────────────────────────────────────────────────────
 function declaredLength(raw) {
   if (!raw) return 0;
   if (typeof raw === 'object') {
@@ -252,7 +252,7 @@ function downloadMedia(message, maxBytes) {
   return p;
 }
 
-// ── Outbound: download a URL on the server ────────────────────────────────────────────────────────
+// ── Outbound: download a URL on the server ─────────────────────────────────────────────────
 // Returns { buffer, mimetype }. The size limit and a timeout apply, and the
 // URL goes through the same SSRF checks as webhooks (including every redirect).
 async function fetchUrlMedia(url, maxBytes) {
@@ -274,7 +274,7 @@ async function fetchUrlMedia(url, maxBytes) {
   });
 }
 
-// ── Outbound: multipart uploads with a per-connection limit ───────────────────────────────────────
+// ── Outbound: multipart uploads with a per-connection limit ───────────────────
 const uploadSlots = { active: 0, max: 4 };
 
 function uploadSingleFile(req, res, next) {
@@ -302,7 +302,7 @@ function uploadSingleFile(req, res, next) {
   });
 }
 
-// ── Outbound audio and voice notes ───────────────────────────────────────────────────────────
+// ── Outbound audio and voice notes ───────────────────────────────────────────────────
 // WhatsApp plays a voice note only when it is Ogg Opus with the mimetype
 // "audio/ogg; codecs=opus". Anything else (mp3, m4a, wav, a wrong mimetype such
 // as application/octet-stream) is accepted by WhatsApp's servers, so the send
@@ -335,7 +335,7 @@ function prepareAudio(buffer, declaredMime, wantVoiceNote) {
     'Convert it before sending, for example: ffmpeg -i in.mp3 -c:a libopus -b:a 32k -ar 48000 -ac 1 out.ogg. WhatsApp would otherwise accept it and never show it. To send it as an ordinary audio file instead, use ptt=false.');
 }
 
-// ── Cleanup ─────────────────────────────────────────────────────────────────────
+// ── Cleanup ──────────────────────────────────────────────────────────────────
 // Everything older than 7 minutes (partial downloads included) is deleted.
 async function cleanupOldMedia(maxAgeMs = MEDIA_KEEP_MS) {
   try {
