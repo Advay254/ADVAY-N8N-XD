@@ -4,7 +4,7 @@
 // /sessions/:name/viewonce (dashboard login). The connection always comes from the key or the session
 // name, never from the request.
 //
-//   GET    /viewonce/settings        { enabled, keepHours, limits }
+//   GET    /viewonce/settings        { enabled, keepHours, s3Ready, limits }
 //   PUT    /viewonce/settings        { enabled }
 //   GET    /viewonce?kind=&limit=    the kept items, newest first (image, video or audio)
 //   GET    /viewonce/:id/thumb       the thumbnail (images and videos)
@@ -12,27 +12,34 @@
 //   DELETE /viewonce/:id             delete one item now
 //   DELETE /viewonce                 delete every item of this connection now
 //
-// Off for every connection until it is switched on. Items are deleted 24 hours after they were sent.
+// Off for every connection until it is switched on. Files are kept in the S3 bucket (Settings, S3 storage)
+// and deleted 24 hours after they were sent.
 const router    = require('express').Router({ mergeParams: true });
 const { route } = require('../http');
 const V         = require('../validate');
 const vo        = require('../viewonce');
+const cfgStore  = require('../s3/config');
 const { requireDb } = require('../middleware');
 
 vo.start();
 
-const settings = (connId) => ({ success: true, enabled: vo.isOn(connId), keepHours: vo.KEEP_MS / 3600000, limits: { maxFileMb: vo.MAX_BYTES / 1048576, maxItems: vo.MAX_ITEMS } });
+// s3Ready: S3 storage is switched on and complete, so new view once files can be kept.
+async function settings(connId) {
+  let s3Ready = false;
+  try { s3Ready = !!cfgStore.isUsable(await cfgStore.get()); } catch { /* settings not readable yet */ }
+  return { success: true, enabled: vo.isOn(connId), keepHours: vo.KEEP_MS / 3600000, s3Ready, limits: { maxFileMb: vo.MAX_BYTES / 1048576, maxItems: vo.MAX_ITEMS } };
+}
 
 router.get('/settings', route('GET /viewonce/settings', async (req, res) => {
   await vo.loadCfg(true);
   res.set('Cache-Control', 'no-store');
-  res.json(settings(req.connId));
+  res.json(await settings(req.connId));
 }));
 
 router.put('/settings', requireDb, route('PUT /viewonce/settings', async (req, res) => {
   const enabled = V.bool(req.body && req.body.enabled, 'enabled');
   await vo.setEnabled(req.connId, enabled);
-  res.json(settings(req.connId));
+  res.json(await settings(req.connId));
 }));
 
 router.get('/', requireDb, route('GET /viewonce', async (req, res) => {
@@ -55,7 +62,8 @@ const notFound = (res) => res.status(404).json({ success: false, error: 'This it
 
 router.get('/:id/thumb', requireDb, route('GET /viewonce/:id/thumb', async (req, res) => {
   const row = await vo.getRow(req.connId, req.params.id);
-  const t = row && vo.thumb(row);
+  let t = null;
+  try { t = row && vo.thumb(row); } catch { t = null; }
   if (!t) return notFound(res);
   res.set({ ...HEADERS, 'Content-Type': 'image/jpeg', 'Content-Length': String(t.length) });
   res.end(t);

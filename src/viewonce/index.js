@@ -1,27 +1,28 @@
 'use strict';
 
-// View once capture (v1.6.1). Off for every connection until it is switched on in the dashboard.
+// View once capture (v1.6.2). Off for every connection until it is switched on in the dashboard.
 //
-// When it is on and a "view once" photo, video or voice note arrives, the gateway downloads it at
-// once (WhatsApp lets the sender's device delete it after it is opened), encrypts it and keeps it
-// until 24 hours after the time it was SENT, then deletes it for good. The owner can preview,
-// download or delete it earlier from the View once page.
+// When it is on and a "view once" photo, video or voice note arrives, the gateway fetches it at once
+// (WhatsApp lets the sender's device delete it after it is opened) with the SAME download and S3 upload
+// that webhook media uses (src/media.js, src/objectMedia.js). The file is stored once, in the owner's
+// S3 bucket. This page only keeps a small row (who, when, what) and shows what is already stored:
+// preview, download, delete. The file is deleted 24 hours after the time it was SENT.
 //
-//   storage   encrypted (AES-256-GCM, key derived from ENCRYPTION_KEY) on the disk, or, when S3
-//             storage is on in Settings and the file fits, encrypted in the owner's bucket. Either way
-//             the stored bytes are unreadable without this gateway, and a file is only ever shown to
-//             someone logged in to the dashboard.
+//   storage   the owner's S3 bucket (Settings, S3 storage). Nothing is kept on the server's disk, because
+//             the disk is wiped at every deploy. With S3 off, nothing can be kept and the page says so.
 //   expiry    expires_at = sent time + 24 hours, hard coded, never extended. The sweeper runs every
 //             5 minutes and with the hourly retention sweep. Rows are also swept at 25 hours as a backstop.
-//   limits    at most 25 MB per file (src/s3/limits.js ceiling), at most 200 items per connection.
+//   limits    the connection's media size limit and the S3 "Largest file" setting (25 MB ceiling),
+//             at most 200 items per connection.
 //
-// Message content (who sent it, which group) is kept only in the row, for the same 24 hours.
+// Rows made by v1.6.1 (storage 'disk' or 's3') hold files encrypted with this gateway's key. They are
+// still opened and deleted the old way until they expire.
 
 const crypto = require('crypto');
 const fs     = require('fs');
 const fsp    = require('fs/promises');
 const path   = require('path');
-const { downloadContentFromMessage, jidNormalizedUser } = require('@whiskeysockets/baileys');
+const { jidNormalizedUser } = require('@whiskeysockets/baileys');
 
 const db        = require('../db/pool');
 const appCrypto = require('../crypto');
@@ -34,7 +35,7 @@ const MAX_BYTES = L.HARD_MAX_FILE_MB * 1024 * 1024;
 const MAX_ITEMS = 200;                     // per connection
 const SWEEP_EVERY_MS = 5 * 60 * 1000;
 const META_KEY = 'viewonce_cfg';
-const DIR = path.join(__dirname, '../../data/viewonce');
+const DIR = path.join(__dirname, '../../data/viewonce');   // only for rows made by v1.6.1
 fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
 
 const KINDS = { imageMessage: ['image', 'image/jpeg'], videoMessage: ['video', 'video/mp4'], audioMessage: ['audio', 'audio/ogg'] };
@@ -45,6 +46,7 @@ let keyBuf = null;
 const key = () => keyBuf || (keyBuf = appCrypto.deriveKey('gw-viewonce-v1'));
 
 // iv(12) | tag(16) | ciphertext, bound to the item id so a blob cannot be swapped between items.
+// Used for thumbnails, and for the files of rows made by v1.6.1.
 function seal(buf, id, part) {
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', key(), iv);
@@ -84,7 +86,7 @@ async function setEnabled(connId, enabled) {
 }
 
 // ── Detecting a view once message ───────────────────────────────────────────────────
-// Returns { kind, media, mimetype } or null. Both forms exist: the wrapper messages, and the
+// Returns { kind, field, media, mimetype } or null. Both forms exist: the wrapper messages, and the
 // `viewOnce` flag on the media itself.
 function detect(m) {
   if (!m || typeof m !== 'object') return null;
@@ -98,7 +100,7 @@ function detect(m) {
   }
   for (const k of Object.keys(KINDS)) {
     const media = cur[k];
-    if (media && (wrapped || media.viewOnce === true)) return { kind: KINDS[k][0], media, mimetype: String(media.mimetype || KINDS[k][1]).split(';')[0].trim().toLowerCase(), baileysType: KINDS[k][0] };
+    if (media && (wrapped || media.viewOnce === true)) return { kind: KINDS[k][0], field: k, media, mimetype: String(media.mimetype || KINDS[k][1]).split(';')[0].trim().toLowerCase() };
   }
   return null;
 }
@@ -124,6 +126,13 @@ async function groupName(sock, jid) {
   } catch { return null; }
 }
 
+let lastNotKept = 0;
+function notKept(why) {
+  if (Date.now() - lastNotKept < 10 * 60_000) return;
+  lastNotKept = Date.now();
+  log.warn(`A view once file was not kept: ${why}`);
+}
+
 // who: { phone } resolved by the handler. Never throws.
 async function capture(sock, connId, message, who = {}) {
   const id = crypto.randomBytes(16).toString('hex');
@@ -138,47 +147,41 @@ async function capture(sock, connId, message, who = {}) {
       const sentAt = toMs(message.messageTimestamp);
       const expiresAt = sentAt + KEEP_MS;
       if (expiresAt <= Date.now()) return null;                    // older than 24 hours: nothing to keep
-      const declared = Number((hit.media.fileLength && typeof hit.media.fileLength.toNumber === 'function') ? hit.media.fileLength.toNumber() : hit.media.fileLength) || 0;
-      if (declared > MAX_BYTES) { log.info('A view once file was too large to keep.', { mb: Math.round(declared / 1048576) }); return null; }
       const dup = await db.query('SELECT 1 FROM gw_viewonce WHERE connection_id = $1 AND message_id = $2', [connId, mid]);
       if (dup.rows.length) return null;
       const cnt = await db.query('SELECT COUNT(*)::int AS n FROM gw_viewonce WHERE connection_id = $1', [connId]);
-      if (cnt.rows[0].n >= MAX_ITEMS) { log.warn('View once storage for this connection is full (200 items). Delete some to keep new ones.'); return null; }
+      if (cnt.rows[0].n >= MAX_ITEMS) { notKept('view once storage for this connection is full (200 items). Delete some to keep new ones.'); return null; }
 
-      const chunks = []; let total = 0;
-      const stream = await downloadContentFromMessage(hit.media, hit.baileysType);
-      for await (const c of stream) { total += c.length; if (total > MAX_BYTES) return null; chunks.push(c); }
-      const plain = Buffer.concat(chunks);
-      if (!plain.length) return null;
+      // The same download and S3 upload the webhook uses. If the webhook is handling this very message,
+      // it is downloaded and stored once and both get the same result (see src/media.js).
+      const { downloadMedia } = require('../media');
+      const maxBytes = require('../db/connections').maxMediaBytesFor(connId);
+      const dl = await downloadMedia({ key: message.key, message: { [hit.field]: hit.media } }, maxBytes);
+      const stored = dl && dl._stored;
+      if (!stored || !stored.key) {
+        if (dl && dl.skipped) notKept(dl.reason || 'the file was skipped.');
+        else if (dl && dl.error) notKept('the download failed.');
+        else notKept('S3 storage is off, full, or the file is bigger than the S3 "Largest file" setting. View once files are kept in your S3 bucket.');
+        return null;
+      }
 
       const jid = jidNormalizedUser(message.key.remoteJid);
       const isGroup = jid.endsWith('@g.us');
       const senderJid = jidNormalizedUser(message.key.participant || jid);
       const thumbRaw = hit.media.jpegThumbnail;
       const thumb = thumbRaw && thumbRaw.length && thumbRaw.length < 64 * 1024 ? seal(Buffer.from(thumbRaw), id, 'thumb') : null;
-      const sealed = seal(plain, id, 'file');
-
-      // Where it goes: the owner's bucket when S3 is on and it fits, otherwise the disk. A failure in
-      // the bucket falls back to the disk so the file is never lost.
-      let storage = 'disk', s3Key = null;
-      try {
-        const om = require('../objectMedia');
-        const cfg = await om.admit(sealed.length);
-        if (cfg) { const up = await om.put(cfg, { buffer: sealed, ext: 'bin', mimetype: 'application/octet-stream', purpose: 'viewonce', ttlMs: Math.max(60_000, expiresAt - Date.now() + HOUR) }); storage = 's3'; s3Key = up.key; }
-      } catch (err) { log.debug('A view once file could not go to S3, keeping it on the disk.', { message: err && err.message }); }
-      if (storage === 'disk') { const tmp = path.join(DIR, `${id}.part`); await fsp.writeFile(tmp, sealed, { mode: 0o600 }); await fsp.rename(tmp, path.join(DIR, `${id}.bin`)); }
-
+      const mime = String(dl.mimetype || hit.mimetype).split(';')[0].trim().toLowerCase();
       const caption = String(hit.media.caption || '').slice(0, 500) || null;
       try {
         await db.query(
           `INSERT INTO gw_viewonce (id, connection_id, message_id, kind, mimetype, size, caption, sender_jid, sender_name, sender_phone,
                                     chat_jid, chat_name, is_group, sent_at, expires_at, storage, s3_key, thumb)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-          [id, connId, mid, hit.kind, SAFE_TYPES.has(hit.mimetype) ? hit.mimetype : 'application/octet-stream', plain.length, caption,
+          [id, connId, mid, hit.kind, SAFE_TYPES.has(mime) ? mime : 'application/octet-stream', Number(dl.fileSize) || 0, caption,
             senderJid, String(message.pushName || '').slice(0, 120) || null, who.phone ? String(who.phone).slice(0, 40) : null,
-            jid, isGroup ? await groupName(sock, jid) : null, isGroup, new Date(sentAt).toISOString(), new Date(expiresAt).toISOString(), storage, s3Key, thumb]);
+            jid, isGroup ? await groupName(sock, jid) : null, isGroup, new Date(sentAt).toISOString(), new Date(expiresAt).toISOString(), 's3plain', stored.key, thumb]);
       } catch (err) {
-        await removeBlob({ id, storage, s3_key: s3Key }).catch(() => {});
+        await removeBlob({ id, storage: 's3plain', s3_key: stored.key }).catch(() => {});
         throw err;
       }
       return id;
@@ -215,18 +218,22 @@ async function getRow(connId, id) {
 }
 
 async function readBlob(row) {
-  if (row.storage === 's3') {
+  if (row.storage === 's3' || row.storage === 's3plain') {
     const cfg = await require('../s3/config').get();
     return require('../s3/client').getObject(cfg, row.s3_key, MAX_BYTES + 1024);
   }
   return fsp.readFile(path.join(DIR, `${row.id}.bin`));
 }
-async function file(row) { return open(await readBlob(row), row.id, 'file'); }
+// s3plain: the file exactly as the webhook stored it. Older rows: sealed with this gateway's key.
+async function file(row) {
+  const raw = await readBlob(row);
+  return row.storage === 's3plain' ? raw : open(raw, row.id, 'file');
+}
 function thumb(row) { return row.thumb ? open(row.thumb, row.id, 'thumb') : null; }
 
 // ── Deleting ─────────────────────────────────────────────────────────────────────
 async function removeBlob(row) {
-  if (row.storage === 's3' || row.s3_key) {
+  if (row.storage === 's3' || row.storage === 's3plain' || row.s3_key) {
     try { await require('../objectMedia').remove(row.s3_key); } catch (err) { log.warn('A view once file could not be deleted from S3 yet. The S3 sweeper retries.', { message: err && err.message }); }
   } else {
     await fsp.unlink(path.join(DIR, `${row.id}.bin`)).catch(() => {});
@@ -246,7 +253,7 @@ async function removeAll(connId) {
   return rows.length;
 }
 
-// Everything past its time: file, then row. Also disk files that have no row (a crash between steps).
+// Everything past its time: file, then row. Also old disk files that have no row (a crash between steps).
 let sweeping = false;
 async function sweep() {
   if (sweeping || !db.isReady()) return 0;
