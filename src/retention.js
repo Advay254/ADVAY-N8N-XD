@@ -37,6 +37,9 @@ const SWEPT_TABLES = Object.freeze([
   // than 25 hours is never stored, so this is also the age of the row. At most 12
   // rows per chat are kept besides (trimmed on every write).
   Object.freeze({ table: 'gw_chat_history', column: 'at',         label: 'Recent chat messages, text encrypted, at most 12 per chat' }),
+  // View once (v1.6.1): the row is deleted by its own sweeper 24 hours after the message was SENT (together
+  // with the encrypted file); this 25 hour rule on sent_at is the backstop for the row.
+  Object.freeze({ table: 'gw_viewonce',     column: 'sent_at',    label: 'View once items kept by the owner, deleted 24 hours after they were sent (files encrypted)' }),
 ]);
 
 // Never swept: configuration and operating state. The sweep refuses to delete
@@ -169,6 +172,10 @@ function declareAll() {
     reason: 'Only when S3 storage is switched on in Settings. Each file is deleted from the bucket when its expiry passes, after the number of days chosen in Settings (never more than 30, the hard ceiling), and the total size stays under the chosen limit. The bucket belongs to the owner. The gateway keeps only a row per file (gw_s3_objects).',
     prune: lazy('./objectMedia', (m) => m.sweep()) });
 
+  // View once (v1.6.1): files on the disk or in S3 are encrypted and removed 24 hours after sending.
+  declare({ id: 'viewonce.files', label: 'View once files (encrypted, on the disk or in the owner\'s S3 bucket), deleted 24 hours after they were sent', where: 'disk', maxAgeMs: MAX_AGE_MS,
+    prune: lazy('./viewonce', (m) => m.sweep()) });
+
   // Configuration
   declare({ id: 'config.connections', label: 'Connection configuration and settings', where: 'database', exception: true,
     reason: 'Settings and configuration are exempt from the 25 hour rule. This covers gw_connections, gw_meta, gw_auth_state (the encrypted WhatsApp login) and gw_leases (one short-lived row per connection).' });
@@ -240,7 +247,7 @@ async function checkTables(dbPool) {
   }
 }
 
-// ── Inventory (read-only) ─────────────────────────────────────────────────
+// ── Inventory (read-only) ─────────────────────────────────────────
 const label = (ms) => {
   if (ms === null) return 'Not limited by age (declared exception)';
   if (ms % HOUR === 0) { const h = ms / HOUR; return `${h} hour${h === 1 ? '' : 's'}`; }
