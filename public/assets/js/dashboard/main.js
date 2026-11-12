@@ -13,6 +13,7 @@ import { renderContacts } from './contacts.js';
 import { renderGroups } from './groups.js';
 import { renderGroupDetail } from './groupDetail.js';
 import { renderStatus } from './status.js';
+import { renderViewOnce } from './viewonce.js';
 import { renderApiRef } from './apiRef.js';
 import { renderSafetyGuide } from './safetyGuide.js';
 import { parseHash, buildSwitcher, paintSwitcher, connections, chooseName } from './workspace.js';
@@ -26,6 +27,7 @@ const NAV = [
   { id: 'contacts', label: 'Contacts', icon: 'contact', href: '#/contacts' },
   { id: 'groups', label: 'Groups', icon: 'users', href: '#/groups' },
   { id: 'status', label: 'Status', icon: 'circle-dashed', href: '#/status' },
+  { id: 'viewonce', label: 'View once', icon: 'eye', href: '#/view-once' },
   { id: 'apiref', label: 'API reference', icon: 'code', href: '#/api' },
   { id: 'safety', label: 'Safety guide', icon: 'shield-check', href: '#/safety-guide' },
   { id: 'settings', label: 'Settings', icon: 'settings', href: '#/settings' },
@@ -40,6 +42,7 @@ const ROUTES = [
   { id: 'groups', title: 'Group', workspace: true, pattern: /^\/groups\/([^/]+)\/?$/, render: (m) => renderGroupDetail(decodeURIComponent(m[1])) },
   { id: 'groups', title: 'Groups', workspace: true, pattern: /^\/groups\/?$/, render: () => renderGroups() },
   { id: 'status', title: 'Status', workspace: true, pattern: /^\/status(?:\/([a-z]+))?\/?$/, render: (m) => renderStatus(m[1]) },
+  { id: 'viewonce', title: 'View once', workspace: true, pattern: /^\/view-once(?:\/([a-z]+))?\/?$/, render: (m) => renderViewOnce(m[1]) },
   { id: 'apiref', title: 'API reference', pattern: /^\/api\/?$/, render: () => renderApiRef() },
   { id: 'safety', title: 'Safety guide', pattern: /^\/safety-guide\/?$/, render: () => renderSafetyGuide() },
   { id: 'settings', title: 'Settings', pattern: /^\/settings\/?$/, render: () => renderSettings() },

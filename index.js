@@ -22,7 +22,7 @@ const log       = require('./src/log');
 const appCrypto = require('./src/crypto');
 const adminAuth = require('./src/adminAuth');
 
-// ── 1. Configuration ────────────────────────────────────────────────
+// ── 1. Configuration ────────────────────────────────────────────────────────
 if (setting.CONFIG_ERRORS.length) {
   for (const e of setting.CONFIG_ERRORS) console.error(`CONFIGURATION ERROR: ${e}`);
   process.exit(1);
@@ -76,7 +76,7 @@ function buildApp() {
   // header (and a matching Origin when the browser sends one).
   app.use(csrfGuard);
 
-  // ── Public ───────────────────────────────────────────────────────
+  // ── Public ────────────────────────────────────────────────────────────────
   app.use('/', require('./src/routes/landing'));      // public landing page and its three asset files
   const { healthRouter, sessionRouter } = require('./src/routes/session');
   app.use('/', healthRouter);                         // GET /health
@@ -130,6 +130,7 @@ function buildApp() {
     ['history', historyRouter],
     ['selfcmd', selfcmdRouter],
     ['session-repair', sessionRepairRouter],
+    ['viewonce', require('./src/routes/viewonce')],
   ];
   // Send routes accept an Idempotency-Key (duplicate send protection, implemented once).
   const idempotent = require('./src/idempotency').middleware;
@@ -161,7 +162,7 @@ function buildApp() {
   return app;
 }
 
-// ── 2. Listen immediately ───────────────────────────────────────────
+// ── 2. Listen immediately ────────────────────────────────────────────────────────
 const app    = buildApp();
 const server = app.listen(setting.PORT, () => {
   log.info(`Listening on port ${setting.PORT}.`);
@@ -173,12 +174,12 @@ const server = app.listen(setting.PORT, () => {
 server.keepAliveTimeout = 120_000;
 server.headersTimeout   = 125_000;
 
-// ── 3 and 4. Database in the background, then the supervisor ────────
+// ── 3 and 4. Database in the background, then the supervisor ─────────────────
 db.events.once('ready', () => startSupervisor());
 db.start();
 require('./src/retention').start();   // hourly retention sweep, also once now
 
-// ── Graceful shutdown ───────────────────────────────────────────────
+// ── Graceful shutdown ────────────────────────────────────────────────────────────
 let shuttingDown = false;
 async function shutdown(reason, exitCode = 0) {
   if (shuttingDown) return;
