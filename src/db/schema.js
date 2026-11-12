@@ -162,6 +162,32 @@ const STATEMENTS = [
      expires_at  TIMESTAMPTZ NOT NULL
    )`,
   `CREATE INDEX IF NOT EXISTS gw_s3_objects_expires_idx ON gw_s3_objects (expires_at)`,
+
+  // v1.6.1: view once capture. One row per kept item; the file itself (encrypted) is on the disk or in the
+  // owner's S3 bucket. expires_at is the time sent plus 24 hours; the sweeper deletes file and row then.
+  `CREATE TABLE IF NOT EXISTS gw_viewonce (
+     id            TEXT PRIMARY KEY,
+     connection_id UUID NOT NULL REFERENCES gw_connections(id) ON DELETE CASCADE,
+     message_id    TEXT NOT NULL,
+     kind          TEXT NOT NULL,
+     mimetype      TEXT NOT NULL,
+     size          BIGINT NOT NULL,
+     caption       TEXT,
+     sender_jid    TEXT NOT NULL,
+     sender_name   TEXT,
+     sender_phone  TEXT,
+     chat_jid      TEXT NOT NULL,
+     chat_name     TEXT,
+     is_group      BOOLEAN NOT NULL DEFAULT false,
+     sent_at       TIMESTAMPTZ NOT NULL,
+     expires_at    TIMESTAMPTZ NOT NULL,
+     storage       TEXT NOT NULL DEFAULT 'disk',
+     s3_key        TEXT,
+     thumb         BYTEA,
+     UNIQUE (connection_id, message_id)
+   )`,
+  `CREATE INDEX IF NOT EXISTS gw_viewonce_list_idx ON gw_viewonce (connection_id, sent_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS gw_viewonce_expires_idx ON gw_viewonce (expires_at)`,
 ];
 
 async function applySchema() {
