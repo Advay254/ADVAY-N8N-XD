@@ -1,46 +1,51 @@
-/* Design tokens. Every colour, size and space used anywhere else comes from
-   here. No other file may contain a raw colour value. */
+/* Design tokens. Every colour, size, curve and duration used anywhere else comes from
+   here. No other file may contain a raw colour value. Light and dark are both defined here. */
 :root {
+  color-scheme: light dark;
+
   /* Brand */
-  --primary: #0B6B54;
-  --primary-hover: #095645;
-  --primary-soft: #E6F4EF;
-  --dark: #082F26;
-  --dark-hover: #0E3F33;
-  --accent: #F2A900;
-  --on-accent: #0E1B17;
+  --primary: #0A7A5C;
+  --primary-hover: #086348;
+  --primary-soft: #E3F4ED;
+  --dark: #0C1A16;
+  --dark-hover: #16281F;
+  --accent: #FFB020;
+  --on-accent: #1A1405;
   --on-primary: #FFFFFF;
-  --on-dark: #E7F2EE;
+  --on-dark: #EAF3F0;
   --on-dark-muted: #9DB8AF;
-  --on-dark-line: #1B4A3D;
+  --on-dark-line: #1F3B32;
 
   /* Status colours: solid fill, soft background, and an AA text colour */
-  --success: #12B76A;
-  --success-soft: #E7F8EF;
+  --success: #1FAE62;
+  --success-soft: #E5F7EC;
   --success-ink: #05603A;
   --warning: #F79009;
   --warning-soft: #FEF3E2;
-  --warning-ink: #93370D;
+  --warning-ink: #8A3410;
   --danger: #D92D20;
   --danger-soft: #FDECEA;
   --danger-ink: #B42318;
-  --info: #2E90FA;
+  --info: #1B7CF0;
   --info-soft: #E8F2FE;
   --info-ink: #175CD3;
 
   /* Neutrals */
-  --ink: #0E1B17;
-  --muted: #5B6B66;
-  --border: #E2E9E6;
-  --bg: #F5F8F7;
+  --ink: #111A17;
+  --muted: #5F6E69;
+  --border: #E3E9E6;
+  --hairline: #EAEFED;
+  --bg: #F3F6F5;
   --surface: #FFFFFF;
-  --scrim: rgba(8, 47, 38, 0.55);
-  --shadow-color: rgba(8, 47, 38, 0.06);
-  --shadow-color-strong: rgba(8, 47, 38, 0.18);
+  --surface-2: #F8FAF9;
+  --glass: rgba(255, 255, 255, 0.78);
+  --scrim: rgba(8, 20, 16, 0.5);
+  --shadow-color: rgba(8, 30, 24, 0.06);
+  --shadow-color-strong: rgba(8, 30, 24, 0.22);
 
   /* Type */
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --text-12: 12px;
   --text-13: 13px;
   --text-14: 14px;
@@ -59,21 +64,69 @@
   --space-32: 32px;
   --space-48: 48px;
 
-  /* Shape */
-  --radius-card: 14px;
-  --radius-control: 10px;
+  /* Shape. Inner radius = outer radius minus the padding between them. */
+  --radius-card: 20px;
+  --radius-control: 12px;
+  --radius-inner: 8px;
   --radius-pill: 999px;
-  --shadow-card: 0 1px 2px var(--shadow-color), 0 1px 3px var(--shadow-color);
-  --shadow-overlay: 0 12px 32px var(--shadow-color-strong);
+  --shadow-card: 0 1px 2px var(--shadow-color), 0 4px 14px var(--shadow-color);
+  --shadow-overlay: 0 20px 48px var(--shadow-color-strong);
 
   /* Layout */
   --sidebar-w: 264px;
   --sidebar-w-icons: 72px;
-  --topbar-h: 64px;
+  --topbar-h: 60px;
+  --tabbar-h: 62px;
   --content-max: 1200px;
   --touch: 44px;
   --focus-ring: 2px solid var(--primary);
 
-  /* Motion */
-  --motion: 160ms ease;
+  /* Motion. Ease-out for things that arrive, ease-in-out for things that move, no bounce. */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.5, 0, 0.75, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-press: 120ms;
+  --dur-fast: 160ms;
+  --dur: 220ms;
+  --dur-slow: 320ms;
+  --motion: 160ms var(--ease-out);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --primary: #36C99C;
+    --primary-hover: #5ED8B2;
+    --primary-soft: #12312A;
+    --dark: #121B18;
+    --dark-hover: #1C2825;
+    --on-primary: #04140F;
+    --on-dark: #EAF3F0;
+    --on-dark-muted: #94A9A2;
+    --on-dark-line: #24332E;
+
+    --success: #32D074;
+    --success-soft: #11301D;
+    --success-ink: #7BE8A8;
+    --warning: #FF9F0A;
+    --warning-soft: #3A2A0B;
+    --warning-ink: #FFC76B;
+    --danger: #FF5247;
+    --danger-soft: #3B1613;
+    --danger-ink: #FF9188;
+    --info: #3C8EFF;
+    --info-soft: #0E2540;
+    --info-ink: #8CC0FF;
+
+    --ink: #EEF3F1;
+    --muted: #9AA9A4;
+    --border: #28312E;
+    --hairline: #222A27;
+    --bg: #0A0E0D;
+    --surface: #141A18;
+    --surface-2: #1A211F;
+    --glass: rgba(20, 26, 24, 0.74);
+    --scrim: rgba(0, 0, 0, 0.62);
+    --shadow-color: rgba(0, 0, 0, 0.35);
+    --shadow-color-strong: rgba(0, 0, 0, 0.6);
+  }
 }
