@@ -206,6 +206,9 @@ router.post('/poll', checkConnection, route('POST /send/poll', async (req, res) 
   });
 }));
 
+// Buttons, list and template messages (v1.6.4), in their own file.
+require('./sendInteractive')(router, { checkConnection, route, dispatch, fingerprint, quoted, optQuotedId, pauseFlag });
+
 // Typing and read receipts are only ever sent because a caller asked for them
 // here. They are not counted as messages, but a protected pause still blocks them.
 router.post('/typing', checkConnection, route('POST /send/typing', async (req, res) => {
