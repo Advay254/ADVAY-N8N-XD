@@ -7,10 +7,16 @@
 <meta name="advix-base" content="__ADMIN_BASE__"/>
 <meta name="advix-product" content="__PRODUCT_NAME__"/>
 <meta name="robots" content="noindex, nofollow"/>
-<link rel="stylesheet" href="/assets/css/tokens.css?v=1.5.0"/>
-<link rel="stylesheet" href="/assets/css/base.css?v=1.5.0"/>
-<link rel="stylesheet" href="/assets/css/components.css?v=1.5.0"/>
-<link rel="stylesheet" href="/assets/css/shell.css?v=1.5.0"/>
+<meta name="color-scheme" content="light dark"/>
+<meta name="theme-color" content="#F3F6F5" media="(prefers-color-scheme: light)"/>
+<meta name="theme-color" content="#0A0E0D" media="(prefers-color-scheme: dark)"/>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"/>
+<link rel="apple-touch-icon" href="/favicon.svg"/>
+<link rel="stylesheet" href="/assets/css/tokens.css?v=1.6.4"/>
+<link rel="stylesheet" href="/assets/css/base.css?v=1.6.4"/>
+<link rel="stylesheet" href="/assets/css/components.css?v=1.6.4"/>
+<link rel="stylesheet" href="/assets/css/shell.css?v=1.6.4"/>
+<link rel="stylesheet" href="/assets/css/polish.css?v=1.6.4"/>
 </head>
 <body>
 <main class="auth">
@@ -20,8 +26,8 @@
       <span>__PRODUCT_NAME__</span>
     </div>
     <div class="card">
-      <h1>Sign in</h1>
-      <p class="sub">Owner access to the dashboard.</p>
+      <h1>Welcome back</h1>
+      <p class="sub">Sign in to manage your connections.</p>
       <div id="notice" class="stack-sm" role="status"></div>
       <form id="loginForm" class="stack" novalidate>
         <div class="field">
@@ -41,6 +47,7 @@
     </div>
   </div>
 </main>
-<script type="module" src="/assets/js/login.js?v=1.5.0"></script>
+<script type="module" src="/assets/js/shared/feel.js?v=1.6.4"></script>
+<script type="module" src="/assets/js/login.js?v=1.6.4"></script>
 </body>
 </html>
