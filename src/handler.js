@@ -15,6 +15,7 @@ const history               = require('./history');
 const selfcmd               = require('./selfcmd');
 const resend                = require('./resend');
 const viewonce              = require('./viewonce');
+const interactiveReply      = require('./interactiveReply');
 
 // [PATCH] Baileys WAMessageStatus ack levels, mapped to the same terms
 // WhatsApp's own UI uses: single grey tick (sent), double grey (delivered),
@@ -368,6 +369,10 @@ async function buildMessagePayload(sock, message, msgContent, jid, downloadEnabl
     quotedMessageId: extractQuotedId(msgContent), mentions: extractMentions(msgContent), media: null,
   };
   if (!isGroup) payload.chatPhone = await phoneOf(sock, connId, jid, [message.key.remoteJidAlt]);
+  // An answer to a button, list or template message, and a vote in a poll (src/interactiveReply.js).
+  const reply = interactiveReply.extractReply(msgContent);
+  if (reply) payload.reply = reply;
+  if (msgContent.pollUpdateMessage) payload.pollVote = interactiveReply.decodePollVote(sock, connId, message, msgContent, jid);
   if (downloadEnabled && isMediaMessage(msgContent)) {
     payload.media = await downloadMedia({ ...message, message: msgContent }, connectionsDb.maxMediaBytesFor(connId)).catch(() => ({ error: 'Download failed.' }));
   }
@@ -451,7 +456,7 @@ const MSG_TYPE_MAP = {
   pollCreationMessageV2: 'poll', pollCreationMessageV3: 'poll',
   pollUpdateMessage: 'poll_vote', reactionMessage: 'reaction', protocolMessage: 'protocol',
   buttonsResponseMessage: 'button_reply', listResponseMessage: 'list_reply',
-  templateButtonReplyMessage: 'button_reply', ptvMessage: 'video_note',
+  templateButtonReplyMessage: 'button_reply', interactiveResponseMessage: 'button_reply', ptvMessage: 'video_note',
 };
 
 // The real content key. Housekeeping keys are skipped, so a message that
@@ -472,11 +477,13 @@ function extractText(m) {
     m.buttonsResponseMessage?.selectedButtonId ||
     m.listResponseMessage?.singleSelectReply?.selectedRowId ||
     m.templateButtonReplyMessage?.selectedId ||
+    m.interactiveResponseMessage?.body?.text ||
     m.pollCreationMessage?.name || m.pollCreationMessageV2?.name || m.pollCreationMessageV3?.name || '';
 }
 function extractQuotedId(m) {
   if (!m) return null;
-  for (const k of ['extendedTextMessage','imageMessage','videoMessage','audioMessage','documentMessage','stickerMessage']) {
+  for (const k of ['extendedTextMessage','imageMessage','videoMessage','audioMessage','documentMessage','stickerMessage',
+    'buttonsResponseMessage','listResponseMessage','templateButtonReplyMessage','interactiveResponseMessage']) {
     const id = m[k]?.contextInfo?.stanzaId;
     if (id) return id;
   }
