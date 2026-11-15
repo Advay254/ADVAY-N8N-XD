@@ -14,7 +14,7 @@ import { renderGroups } from './groups.js';
 import { renderGroupDetail } from './groupDetail.js';
 import { renderStatus } from './status.js';
 import { renderViewOnce } from './viewonce.js';
-import { renderApiRef } from './apiRef.js';
+import { renderApiRef } from './apiRefMore.js';
 import { renderSafetyGuide } from './safetyGuide.js';
 import { parseHash, buildSwitcher, paintSwitcher, connections, chooseName } from './workspace.js';
 
