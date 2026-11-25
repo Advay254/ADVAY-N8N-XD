@@ -451,7 +451,9 @@ async function onConnectionUpdate(s, sock, update) {
     s.reconnectCount += 1;
     const delay = backoffMs(s.reconnectCount);
     s.nextAttemptAt = Date.now() + delay;
-    log.warn(`Connection "${s.name}" closed; reconnecting in ${Math.round(delay / 1000)}s.`, { code });
+    const upMin = s.socketCreatedAt ? Math.round((Date.now() - s.socketCreatedAt) / 60_000) : null;
+    // The reason text and how long this socket lived are what tell a WhatsApp side drop from a gateway side one.
+    log.warn(`Connection "${s.name}" closed; reconnecting in ${Math.round(delay / 1000)}s.`, { code, reason: detail || null, upMinutes: upMin });
   }
   wake();
 }
